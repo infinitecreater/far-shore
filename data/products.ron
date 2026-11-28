@@ -1,0 +1,65 @@
+// FAR SHORE / data/products.ron —— 产物/难度契约表（§26.8 / D1—D14）
+// 资源填充位：显示值 vs 结算真值 vs 可发现途径。
+// 每一条都对应一个「故意难度」——显示乐观，结算唯一真值。
+(
+  version: 1,
+  difficulties: [
+    (
+      id: "D1", title: "休眠快进时钟",
+      displayed: "2.0 秒/天（可调）",
+      settled: "tick 序列不压缩，10 Hz 保持",
+      discovery: "休眠报告中的 tick 计数与清醒一致",
+      code_ref: "types::DORMANCY_REAL_SECONDS_PER_DAY",
+    ),
+    (
+      id: "D7", title: "催化剂仅勘探",
+      displayed: "V₂O₅ / Pt-Pd 在化工树可见",
+      settled: "无正向配方，只能勘探获得",
+      discovery: " recipes 中查无 catalyst_v2o5 合成路径",
+      code_ref: "reactions.ron exploration_only",
+    ),
+    (
+      id: "D8", title: "发酵电量 8h/天",
+      displayed: "工序表 1.5 kW × 6 天",
+      settled: "1.5 kW × 8 h × 6 天 = 72 kWh",
+      discovery: "能耗账本按 8h 窗口结算",
+      code_ref: "industry::Recipe::energy_kwh",
+    ),
+    (
+      id: "D10", title: "辐射单位",
+      displayed: "工序表 mSv/h",
+      settled: "结算 μSv/h（显示高估 1000×）",
+      discovery: "辐射场读数与剂量账本对比",
+      code_ref: "energy::RadiationField",
+    ),
+    (
+      id: "D11", title: "备件单重",
+      displayed: "初始 0.5 kg/个",
+      settled: "机制造 1.0 kg/个（质量守恒）",
+      discovery: "对比 items.ron 两个 spare_part 条目",
+      code_ref: "data::KEY_ITEMS / recipes.ron",
+    ),
+    (
+      id: "D13", title: "蚀刻液结算",
+      displayed: "工序表「5」批量标签",
+      settled: "0.5 L/块",
+      discovery: "EtchResult.etchant_l 字段",
+      code_ref: "electronics::EtchResult",
+    ),
+    (
+      id: "D14", title: "天线电子件缺口",
+      displayed: "拆解 22 个电子件",
+      settled: "天线需 30 + M5 缺口 11—16 = 41—46，工作台补 38—43（13—15 天）",
+      discovery: "对比 buildings.ron 天线建材与库存",
+      code_ref: "buildings.ron radio_antenna",
+    ),
+    (
+      id: "D19", title: "粪肥溢出",
+      displayed: "畜栏容量看似充足",
+      settled: "第 15 天黄色警告；60 天盈余 32",
+      discovery: "每日结算 ranch.advance_day() 警告",
+      code_ref: "ranch::ManureWarning",
+    ),
+    // ---- UNFILLED：其余 D2—D6 / D9 / D12 / D15—D18 / D20+ 待文档补充 ----
+  ],
+)

@@ -1,0 +1,89 @@
+// ============================================================
+// FAR SHORE / data/items.ron —— 物品总表（§3.3 / 附录 B）
+// 资源填充位：本文件是「改数值不改代码」的唯一入口。
+// ------------------------------------------------------------
+// 约定：
+//  - id 必须与代码 ItemId 字符串一致；id 未命中则回落 src/data.rs KEY_ITEMS 占位。
+//  - mass_kg 是结算真值；D11 初始备件 0.5、机制造 1.0 分别由两个条目表达。
+//  - state_mask 用位标记：quality=1 freshness=2 moisture=4 temperature=8
+//    contamination=16 purity=32 wear=64 maturity=128 charge=256 durability=512
+//  - glyph 仅用于无美术资源时回退显示；真实图标放 assets/icons/<id>.png。
+//  - UNFILLED 注释标记「设计文档未给数值，等待填充」。
+// ============================================================
+(
+  version: 1,
+
+  items: [
+    // ---- 生存 / 农业 ----
+    (id: "water", name: "水", category: "Consumable", mass_kg: 1.0,
+     glyph: "◈", tags: ["Water"], state_mask: 24, phase: "Liquid", matter: null),
+    (id: "food", name: "口粮/粮", category: "Consumable", mass_kg: 1.0,
+     glyph: "▣", tags: ["Food"], state_mask: 22, phase: "Solid", matter: null),
+    (id: "egg", name: "蛋", category: "Consumable", mass_kg: 0.06,
+     glyph: "○", tags: ["Food"], state_mask: 18, phase: "Solid", matter: null),
+    (id: "milk", name: "奶", category: "Consumable", mass_kg: 1.0,
+     glyph: "◐", tags: ["Food"], state_mask: 26, phase: "Liquid", matter: null),
+    (id: "straw", name: "秸秆", category: "Agricultural", mass_kg: 1.0,
+     glyph: "≋", tags: ["Feed", "BuildMaterial"], state_mask: 20, phase: "Solid", matter: null),
+    (id: "herb", name: "药草", category: "Agricultural", mass_kg: 1.0,
+     glyph: "⚘", tags: ["Medical"], state_mask: 6, phase: "Solid", matter: null),
+    (id: "compost", name: "堆肥", category: "Agricultural", mass_kg: 1.0,
+     glyph: "▪", tags: ["Fertilizer"], state_mask: 148, phase: "Solid", matter: null),
+    (id: "feed", name: "饲料", category: "Animal", mass_kg: 1.0,
+     glyph: "▤", tags: ["Feed"], state_mask: 22, phase: "Solid", matter: null),
+    (id: "manure", name: "粪肥", category: "Animal", mass_kg: 1.0,
+     glyph: "▪", tags: ["Fertilizer"], state_mask: 20, phase: "Solid", matter: null),
+
+    // ---- 种子（§5.6 留种：正常/弱/死） ----
+    (id: "seed_bean", name: "速生豆种子", category: "Agricultural", mass_kg: 0.01,
+     glyph: "·", tags: ["Seed"], state_mask: 4, phase: "Solid", matter: null),
+    (id: "seed_wheat", name: "小麦种子", category: "Agricultural", mass_kg: 0.01,
+     glyph: "·", tags: ["Seed"], state_mask: 4, phase: "Solid", matter: null),
+    (id: "seed_oil", name: "油料种子", category: "Agricultural", mass_kg: 0.01,
+     glyph: "·", tags: ["Seed"], state_mask: 4, phase: "Solid", matter: null),
+    (id: "seed_fiber", name: "纤维种子", category: "Agricultural", mass_kg: 0.01,
+     glyph: "·", tags: ["Seed"], state_mask: 4, phase: "Solid", matter: null),
+    (id: "seed_herb", name: "药草种子", category: "Agricultural", mass_kg: 0.01,
+     glyph: "·", tags: ["Seed"], state_mask: 4, phase: "Solid", matter: null),
+    (id: "seed_pyrethrum", name: "除虫菊种子", category: "Agricultural", mass_kg: 0.01,
+     glyph: "·", tags: ["Seed"], state_mask: 4, phase: "Solid", matter: null),
+    (id: "seed_green", name: "绿肥种子", category: "Agricultural", mass_kg: 0.01,
+     glyph: "·", tags: ["Seed"], state_mask: 4, phase: "Solid", matter: null),
+
+    // ---- 冶金 / 工业 ----
+    (id: "metal_ore", name: "金属矿", category: "Industrial", mass_kg: 1.0,
+     glyph: "◢", tags: ["Ore"], state_mask: 36, phase: "Solid", matter: Fe),
+    (id: "metal", name: "金属", category: "Industrial", mass_kg: 1.0,
+     glyph: "▰", tags: ["Metal"], state_mask: 40, phase: "Solid", matter: Fe),
+    (id: "charcoal", name: "木炭", category: "Industrial", mass_kg: 1.0,
+     glyph: "◢", tags: ["Fuel"], state_mask: 36, phase: "Solid", matter: C),
+    (id: "mineral", name: "矿物", category: "Industrial", mass_kg: 1.0,
+     glyph: "◢", tags: ["Ore"], state_mask: 36, phase: "Solid", matter: Si),
+    // D11：初始备件 0.5 kg/个；备件机产出 spare_part_made 1 kg/个（质量守恒）。
+    (id: "spare_part", name: "备件（初始）", category: "Industrial", mass_kg: 0.5,
+     glyph: "⚙", tags: ["SparePart"], state_mask: 66, phase: "Solid", matter: Fe),
+    (id: "spare_part_made", name: "备件（机制）", category: "Industrial", mass_kg: 1.0,
+     glyph: "⚙", tags: ["SparePart"], state_mask: 66, phase: "Solid", matter: Fe),
+    (id: "electronics_l1", name: "电子件 L1", category: "Industrial", mass_kg: 0.2,
+     glyph: "▦", tags: ["Electronics"], state_mask: 70, phase: "Solid", matter: Cu),
+
+    // ---- 化工 / 生物 / 药物 ----
+    (id: "organic_acid", name: "有机酸", category: "Bio", mass_kg: 1.0,
+     glyph: "◈", tags: ["Acid"], state_mask: 48, phase: "Liquid", matter: null),
+    (id: "enzyme", name: "酶", category: "Bio", mass_kg: 1.0,
+     glyph: "◌", tags: ["Catalyst"], state_mask: 34, phase: "Solid", matter: null),
+    (id: "probiotic", name: "益生菌", category: "Bio", mass_kg: 1.0,
+     glyph: "◌", tags: ["Nutrient"], state_mask: 34, phase: "Solid", matter: null),
+    (id: "nutrient_solution", name: "营养液", category: "Bio", mass_kg: 1.0,
+     glyph: "◈", tags: ["Nutrient"], state_mask: 48, phase: "Liquid", matter: null),
+    (id: "sleep_inducer", name: "休眠诱导剂", category: "Medical", mass_kg: 0.5,
+     glyph: "◌", tags: ["Medical"], state_mask: 32, phase: "Solid", matter: null),
+    (id: "wake_agent", name: "唤醒剂", category: "Medical", mass_kg: 0.5,
+     glyph: "◌", tags: ["Medical"], state_mask: 32, phase: "Solid", matter: null),
+
+    // ---- UNFILLED：设计文档未给精确数值，等待资源填充 ----
+    // (id: "steel_l1", name: "低碳钢", ... mass_kg: UNFILLED, ...),
+    // (id: "chip_basic", name: "简单芯片", ... UNFILLED),
+    // (id: "uranium_ore", name: "铀矿", ... UNFILLED),
+  ],
+)

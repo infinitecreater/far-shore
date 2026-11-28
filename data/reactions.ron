@@ -1,0 +1,22 @@
+// FAR SHORE / data/reactions.ron —— 化工/生物反应表（§9—§11）
+// 资源填充位：输入、输出、温度、时长、催化剂、副产物、污染.
+(
+  version: 1,
+  reactions: [
+    // id, inputs[(item,kg)], outputs[(item,kg)], temp_c, days, hours_per_day, catalyst, byproduct
+    (id: "enzyme_ferment", inputs: [(item: "straw", kg: 20.0), (item: "water", kg: 10.0)],
+     outputs: [(item: "enzyme", kg: 5.0)], temp_c: 30.0, days: 6.0, hours_per_day: 8.0,
+     catalyst: "strain_enzyme", byproduct: "fermentation_residue"),
+    (id: "organic_acid_ferment", inputs: [(item: "food", kg: 15.0), (item: "water", kg: 10.0)],
+     outputs: [(item: "organic_acid", kg: 8.0)], temp_c: 35.0, days: 4.0, hours_per_day: 8.0,
+     catalyst: "strain_acid", byproduct: "fermentation_residue"),
+    // D7：催化剂 V2O5 / Pt-Pd 仅勘探可得，正向链不提供——用 blacklist 表达。
+    (id: "sulfuric_acid_contact", inputs: [(item: "sulfur", kg: 1.0), (item: "oxygen", kg: 1.0)],
+     outputs: [(item: "sulfuric_acid", kg: 1.0)], temp_c: 450.0, days: 0.0, hours_per_day: 8.0,
+     catalyst: "catalyst_v2o5", byproduct: null),
+    // ---- UNFILLED：M3—M6 化工反应（氯碱/硝酸/炸药/ExplosiveWorkshop） ----
+  ],
+
+  // 反黑名单：这些催化剂不能通过正向配方制造，只能勘探（D7）。
+  exploration_only: ["catalyst_v2o5", "catalyst_pt", "rare_earth", "uranium_ore"],
+)

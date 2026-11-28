@@ -1,0 +1,20 @@
+// FAR SHORE / data/buildings.ron —— 建筑表（§4 / §24）
+// 资源填充位：建材、电力需求、分层 y、承重、解锁阶段。
+(
+  version: 1,
+  buildings: [
+    // id, name, tier(M0-M6), materials[(item,kg)], power_kw, y_level, footprint
+    (id: "charcoal_kiln", name: "炭窑", tier: 0, materials: [], power_kw: 0.5, y: 0, footprint: (2,2)),
+    (id: "metal_furnace", name: "金属炉", tier: 0, materials: [], power_kw: 0.75, y: 0, footprint: (3,3)),
+    (id: "electronics_bench", name: "电子件工作台", tier: 0, materials: [], power_kw: 0.5, y: 0, footprint: (2,2)),
+    (id: "spare_part_machine", name: "备件机", tier: 0, materials: [], power_kw: 1.5, y: 0, footprint: (2,2)),
+    (id: "feed_machine", name: "饲料机", tier: 0, materials: [], power_kw: 0.5, y: 0, footprint: (2,2)),
+    (id: "bio_reactor", name: "生物反应器", tier: 0, materials: [], power_kw: 1.5, y: 0, footprint: (3,3)),
+    // D14：天线 30 m，金属 350 + 备件 20 + 电子件 30 + 玻璃 10
+    (id: "radio_antenna", name: "30m 天线", tier: 6,
+     materials: [(item: "metal", kg: 350.0), (item: "spare_part", kg: 20.0),
+                 (item: "electronics_l1", kg: 30.0), (item: "glass", kg: 10.0)],
+     power_kw: 1600.0, y: 0, footprint: (30,30)),
+    // ---- UNFILLED：M3—M6 建筑建材与尺寸 ----
+  ],
+)

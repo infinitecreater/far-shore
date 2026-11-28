@@ -1,0 +1,4 @@
+[target.x86_64-pc-windows-msvc]
+# 本环境无 VS C++ Build Tools：使用 rust-lld + 系统 DLL import lib 的本地链接包装。
+# 正式开发请安装 VS C++ Build Tools，然后删除本文件的 linker/rustflags 覆盖。
+linker = "tools/lldwrap.exe"

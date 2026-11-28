@@ -1,0 +1,10 @@
+# Rust build output
+/target/
+
+# Generated binary artifacts (regenerate with tools/*.py)
+*.exe
+*.pdb
+*.obj
+*.o
+*.lib
+tools/implibs/*.def

@@ -1,0 +1,62 @@
+// ============================================================
+// FAR SHORE / data/recipes.ron —— 配方总表（§24 数值基线 / §8—§12）
+// 资源填充位：改数值不改代码。未命中配方回落 src/industry.rs Recipe::builtin()。
+// ------------------------------------------------------------
+// 约定：
+//  - hours = 单批总工时；hours_per_day × days = 长周期工艺（如发酵 8h/天 × 6 天）。
+//  - energy_kwh 结算真值 = power_kw × (hours 或 hours_per_day × days)。
+//  - D8：发酵酶 6 天 × 1.5 kW × 8 h = 72 kWh（不是 ×24 h）。
+//  - D11：备件机金属 2 → 备件 2，产出单重 1 kg/个。
+// ============================================================
+(
+  version: 1,
+
+  recipes: [
+    // 炭窑：秸秆 20 → 木炭 8，4 h，0.5 kW
+    (id: "charcoal", device: "charcoal_kiln",
+     inputs: [(item: "straw", kg: 20.0)], outputs: [(item: "charcoal", kg: 8.0)],
+     hours: 4.0, hours_per_day: 0.0, days: 0.0, power_kw: 0.5, wear_cycles: 1000),
+
+    // 金属冶炼：矿 5 + 炭 2 → 金属 3，8 h，0.75 kW
+    (id: "metal_smelting", device: "metal_furnace",
+     inputs: [(item: "metal_ore", kg: 5.0), (item: "charcoal", kg: 2.0)],
+     outputs: [(item: "metal", kg: 3.0)],
+     hours: 8.0, hours_per_day: 0.0, days: 0.0, power_kw: 0.75, wear_cycles: 1000),
+
+    // 电子件工作台：金属 1 + 矿物 1 + 有机酸 1 → 1，8 h，0.5 kW
+    (id: "electronics_l1", device: "electronics_bench",
+     inputs: [(item: "metal", kg: 1.0), (item: "mineral", kg: 1.0), (item: "organic_acid", kg: 1.0)],
+     outputs: [(item: "electronics_l1", kg: 1.0)],
+     hours: 8.0, hours_per_day: 0.0, days: 0.0, power_kw: 0.5, wear_cycles: 1000),
+
+    // D11：备件机
+    (id: "spare_part", device: "spare_part_machine",
+     inputs: [(item: "metal", kg: 2.0)], outputs: [(item: "spare_part_made", kg: 2.0)],
+     hours: 8.0, hours_per_day: 0.0, days: 0.0, power_kw: 1.5, wear_cycles: 1000),
+
+    // 饲料机：粮 15 + 秸秆 10 → 25，8 h，0.5 kW
+    (id: "feed", device: "feed_machine",
+     inputs: [(item: "food", kg: 15.0), (item: "straw", kg: 10.0)],
+     outputs: [(item: "feed", kg: 25.0)],
+     hours: 8.0, hours_per_day: 0.0, days: 0.0, power_kw: 0.5, wear_cycles: 1000),
+
+    // D8：发酵长周期工艺（8 h/天）
+    (id: "enzyme", device: "bio_reactor",
+     inputs: [(item: "straw", kg: 20.0), (item: "water", kg: 10.0), (item: "strain_enzyme", kg: 1.0)],
+     outputs: [(item: "enzyme", kg: 5.0)],
+     hours: 0.0, hours_per_day: 8.0, days: 6.0, power_kw: 1.5, wear_cycles: 500),
+    (id: "organic_acid", device: "bio_reactor",
+     inputs: [(item: "food", kg: 15.0), (item: "water", kg: 10.0), (item: "strain_acid", kg: 1.0)],
+     outputs: [(item: "organic_acid", kg: 8.0)],
+     hours: 0.0, hours_per_day: 8.0, days: 4.0, power_kw: 1.0, wear_cycles: 500),
+    (id: "nutrient_solution", device: "bio_reactor",
+     inputs: [(item: "water", kg: 10.0), (item: "probiotic", kg: 1.0), (item: "mineral", kg: 0.5)],
+     outputs: [(item: "nutrient_solution", kg: 10.0)],
+     hours: 0.0, hours_per_day: 8.0, days: 0.08, power_kw: 0.5, wear_cycles: 500),
+
+    // ---- UNFILLED：M3—M6 配方待填 ----
+    // (id: "steel_l1", ... UNFILLED),
+    // (id: "sulfuric_acid", ... UNFILLED),
+    // (id: "pcb_l1", ... UNFILLED),
+  ],
+)

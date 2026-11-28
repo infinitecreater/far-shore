@@ -1,0 +1,85 @@
+# FAR SHORE / 远岸 —— Rust 确定性引擎
+
+《远岸》设计文档 v5.2 的 headless Rust 实现。M0—M6 全系统核心逻辑 + 数据驱动资源填充位。
+
+## 快速开始
+
+```bash
+# 环境：Rust 1.100+（本机 ~/.cargo/bin 未在 PATH，需先 export）
+export PATH="$HOME/.cargo/bin:$PATH"
+cd far-shore
+
+cargo build                                  # 编译
+cargo run -- info                            # 查看命令
+cargo run -- selftest                        # 9 项 headless 自检
+cargo run -- simulate --days 60              # 60 天模拟
+cargo run -- simulate --days 60 --csv out/sim60.csv --seed 12345
+```
+
+自检结果：9/9 通过（确定性对拍 ×2、零守恒错误、逐日账本、物品目录、元素表、快进时间口径）。
+
+## 架构（§22.4）
+
+```
+src/
+  types.rs       统一 ID / ActionError / Effect 账本 / 元素表 / 时间常量
+  rng.rs         SplitMix64 确定性 RNG；hash(seed,day,id,seq)；天气
+  data.rs        KEY_ITEMS 占位目录 + RON 文本读取（资源填充入口）
+  inventory.rs   ItemDef/ItemState/StateMask/Matter/Inventory/Device/Registry
+  industry.rs    配方、电力网、水网、沼气、发电机/电池/耗电设备
+  farm.rs        作物、地块、虫害、留种、pending_effects、收获结算
+  ranch.rs       畜栏、饲料、粪肥溢出警告、动物日结算
+  bio.rs         菌种、发酵、染菌、温控、8h/天窗口
+  metallurgy.rs  高炉/转炉/连铸、钢级、电解铝、副产物回路
+  chemical.rs    硫酸/氯碱/炸药/水泥/玻璃/精细化工
+  electronics.rs PCB 蚀刻、光刻机、超净车间、芯片（D13）
+  energy.rs      太阳能/电池/离心/辐射/核反应堆（D10）
+  world.rs       World + Command 单一写入口 + 06:00 固定结算顺序
+  sim.rs         headless 模拟器、CSV 账本、确定性对拍
+  main.rs        CLI: info / selftest / simulate
+```
+
+## 核心契约
+
+| 契约 | 实现 |
+|---|---|
+| 单一写入口 | 所有状态变更经 `World::execute(Command)`，禁止外部直接改字段 |
+| 确定性 | 随机只来自 `hash(seed, day, id, seq)`；相同 seed 两次对拍逐日一致 |
+| 守恒 | 每条命令返回 `Effect` 账本；纯转移强制 `assert_transfer_conserved()` |
+| 固定顺序 | `World::advance_day()` 严格按 §22.3：生物→电/沼气→水→农业→畜牧→能源→设备 |
+| 无负库存 | `Inventory::remove` 不足即报错；容量满返回 `StorageFull` |
+
+## 资源填充位（未来扩展）
+
+**所有数值与资源都集中在 `data/` 与 `src/data.rs`，改数据不改代码：**
+
+| 文件 | 用途 |
+|---|---|
+| `data/items.ron` | 物品总表：质量、状态掩码、标签、相态、元素组成；`UNFILLED` 标记待填 |
+| `data/recipes.ron` | 配方：输入输出、工时、电量、磨损；含 D8/D11 锚点 |
+| `data/crops.ron` | 作物：生育期、耗水耗肥、产量、留种规则 |
+| `data/animals.ron` | 动物：数量、日耗、产出、粪肥、成熟天 |
+| `data/buildings.ron` | 建筑：建材、电力、分层、占地；含 D14 天线 |
+| `data/reactions.ron` | 化工/生物反应 + 勘探白名单（D7） |
+| `data/products.ron` | D1—D14 故意难度契约：显示值 / 结算真值 / 发现途径 |
+| `src/data.rs::KEY_ITEMS` | 内置物品目录（RON 缺失时回落） |
+| `assets/icons/` | 图标占位；放 `<id>.png` 后 UI 自动替换字形回退 |
+
+当前 `ron` crate 未启用（本环境无完整 MSVC Build Tools，proc-macro 无法可靠构建），RON 文件作为**数据源模板**由手写解析器读取。`data.rs::load_ron_text()` 已预留加载入口；在完整工具链环境可启用 `ron` 依赖做结构化反序列化。
+
+## 关于本机工具链
+
+本机 Rust 1.100.1 已安装在 `~/.cargo/bin`（自己的下载），但缺少 VS C++ Build Tools（无 `link.exe`、无 Windows SDK Lib）。项目通过 `tools/` 下的自建链接方案工作：
+
+- `tools/make_import_libs.py`：从系统 DLL 导出表生成 `.lib` 导入库
+- `tools/make_crt_stub.py`：生成最小 COFF CRT 启动桩（EXE + DLL 双模式）
+- `tools/lldwrap.rs`：包装 `rust-lld`，自动识别 `/DLL` 并选择桩
+
+因此 `cargo build` / `cargo run` 正常；`cargo test` 因 libtest harness 依赖完整 CRT 的 `#[thread_local]` 析构器而无法运行（链接成功但运行时 TLS 初始化失败）。**所有逻辑验证已迁移到 `cargo run -- selftest` 的 headless 自检**。在装有 VS C++ Build Tools 的环境，删除 `.cargo/config.toml` 的 `linker` 覆盖即可恢复标准 `cargo test`。
+
+## 设计文档锚点
+
+- D1 休眠 2.0 s/天、tick 不压缩；D7 催化剂仅勘探；D8 发酵 8h/天=72 kWh
+- D10 辐射 μSv/h 真值；D11 备件 0.5→1.0 kg；D13 蚀刻 0.5 L/块
+- D14 天线电子件缺口 38—43；D19 粪肥第 15 天警告、60 天盈余 32
+- 06:00 固定结算；清醒 720 s/天；10 Hz tick = 7200/游戏日

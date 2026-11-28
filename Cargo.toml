@@ -1,0 +1,20 @@
+[package]
+name = "far-shore"
+version = "0.5.2"
+edition = "2021"
+description = "FAR SHORE - deterministic hardcore factory/survival simulation engine (design doc v5.2)"
+
+[lib]
+name = "far_shore"
+path = "src/lib.rs"
+
+[[bin]]
+name = "far-shore-sim"
+path = "src/main.rs"
+
+[dependencies]
+# 零外部依赖：本引擎为 headless 模拟器，存档/RON 由手写解析器处理（见 data.rs）。
+# 需要 serde 派生序列化时，请在具备完整 MSVC Build Tools 的环境自行添加。
+
+[profile.dev]
+opt-level = 1

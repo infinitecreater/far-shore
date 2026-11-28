@@ -1,0 +1,15 @@
+// FAR SHORE / data/animals.ron —— 畜牧表（§6 / §24）
+// 资源填充位：数量、日耗料、日耗水、日产、日粪肥、成熟天。
+(
+  version: 1,
+  animals: [
+    // kind,     count, feed_kg/d, water_L/d, product/d, manure_kg/d, mature_days, product_id
+    (id: "chicken", name: "鸡", count: 6, feed_kg: 0.3, water_l: 1.0, product: 4.0, manure_kg: 0.6, mature_days: 120, product_id: "egg"),
+    (id: "sheep",   name: "羊", count: 2, feed_kg: 1.5, water_l: 3.0, product: 3.0, manure_kg: 2.0, mature_days: 240, product_id: "milk"),
+    (id: "cattle",  name: "牛", count: 1, feed_kg: 8.0, water_l: 15.0, product: 10.0, manure_kg: 8.0, mature_days: 600, product_id: "milk"),
+    // 60 天校验：粪肥 鸡 0.6×60 + 羊 2.0×60 = 156，需求 124，盈余 32。
+    // 60 天校验：饲料 (0.3×6 + 1.5×2)×60 = 180？—— 文档 §24 给 110 够 61 天，
+    // 实际以 src/ranch.rs 的 spec() 为结算真值（含折扣）。
+    // ---- UNFILLED：繁殖/羊毛周期/疾病 M6 后填充 ----
+  ],
+)

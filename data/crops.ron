@@ -1,0 +1,18 @@
+// FAR SHORE / data/crops.ron —— 作物表（§5 / 附录 B）
+// 资源填充位：生长天数、耗水、耗肥、主产/秸秆、留种规则。
+// 留种 §5.6：健康≥50 → normal；20—50 → weak；<20 → dead。
+(
+  version: 1,
+  crops: [
+    // kind, 生长天, 日耗水L(4块1440L/60天锚定), 耗肥, 主产kg, 秸秆kg,
+    //       留种(normal, weak, dead)
+    (id: "bean",     name: "速生豆",   grow_days: 60.0,  water_lpd: 6.0, fert_cost: 5.0,  main_kg: 20.0, straw_kg: 10.0, seed_return: (6, 3, 0), nitrogen_fix: 5.0),
+    (id: "wheat",    name: "小麦",     grow_days: 90.0,  water_lpd: 6.0, fert_cost: 8.0,  main_kg: 25.0, straw_kg: 18.0, seed_return: (4, 2, 0), nitrogen_fix: 0.0),
+    (id: "oil",      name: "油料",     grow_days: 100.0, water_lpd: 6.0, fert_cost: 8.0,  main_kg: 15.0, straw_kg: 8.0,  seed_return: (4, 2, 0), nitrogen_fix: 0.0),
+    (id: "fiber",    name: "纤维",     grow_days: 110.0, water_lpd: 6.0, fert_cost: 7.0,  main_kg: 12.0, straw_kg: 14.0, seed_return: (4, 2, 0), nitrogen_fix: 0.0),
+    (id: "herb",     name: "药草",     grow_days: 80.0,  water_lpd: 5.0, fert_cost: 6.0,  main_kg: 8.0,  straw_kg: 4.0,  seed_return: (2, 1, 0), nitrogen_fix: 0.0),
+    (id: "pyrethrum",name: "除虫菊",   grow_days: 120.0, water_lpd: 5.0, fert_cost: 7.0,  main_kg: 6.0,  straw_kg: 6.0,  seed_return: (3, 1, 0), nitrogen_fix: 0.0),
+    (id: "green",    name: "绿肥",     grow_days: 60.0,  water_lpd: 5.0, fert_cost: 2.0,  main_kg: 5.0,  straw_kg: 20.0, seed_return: (6, 3, 0), nitrogen_fix: 12.0),
+    // ---- UNFILLED：真实配方/生育期由农艺数据填充 ----
+  ],
+)
