@@ -79,7 +79,24 @@ fn main() {
     match args.first().map(|s| s.as_str()) {
         Some("simulate") => simulate(&args[1..]),
         Some("selftest") => selftest(),
-        Some("info") | None => info(),
+        Some("info") => info(),
+        Some("gui") | None => {
+            // 生成回退音乐（若 AI 素材不存在），保证开箱有声。
+            let p = far_shore::audio::music_path();
+            if !p.exists() {
+                if let Some(parent) = p.parent() { let _ = std::fs::create_dir_all(parent); }
+                let _ = far_shore::audio::generate_fallback_wav(&p);
+            }
+            far_shore::client::run();
+        },
+        Some("genaudio") => {
+            let p = far_shore::audio::music_path();
+            if let Some(parent) = p.parent() { let _ = std::fs::create_dir_all(parent); }
+            match far_shore::audio::generate_fallback_wav(&p) {
+                Ok(_) => println!("回退环境音已生成: {}", p.display()),
+                Err(e) => eprintln!("生成失败: {}", e),
+            }
+        },
         Some(other) => {
             eprintln!("未知命令: {other}");
             std::process::exit(2);

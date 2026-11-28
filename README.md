@@ -1,6 +1,6 @@
-# FAR SHORE / 远岸 —— Rust 确定性引擎
+# FAR SHORE / 远岸 —— Rust 桌面游戏
 
-《远岸》设计文档 v5.2 的 headless Rust 实现。M0—M6 全系统核心逻辑 + 数据驱动资源填充位。
+《远岸》设计文档 v5.2 的 Rust 实现：**可运行的 Windows 桌面游戏**（原生 Win32 窗口 + GDI 工业终端 UI），底层是确定性引擎。M0—M6 全系统核心逻辑 + 数据驱动资源填充位。
 
 ## 快速开始
 
@@ -10,6 +10,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 cd far-shore
 
 cargo build                                  # 编译
+cargo run -- gui                             # ★ 启动桌面游戏窗口
 cargo run -- info                            # 查看命令
 cargo run -- selftest                        # 9 项 headless 自检
 cargo run -- simulate --days 60              # 60 天模拟
@@ -17,6 +18,17 @@ cargo run -- simulate --days 60 --csv out/sim60.csv --seed 12345
 ```
 
 自检结果：9/9 通过（确定性对拍 ×2、零守恒错误、逐日账本、物品目录、元素表、快进时间口径）。
+
+## 桌面游戏（§21 工业终端风格）
+
+- **窗口**：1100×740 原生 Win32 窗口，深色面板 + 荧光绿强调色
+- **7 个功能页**：总览 / 农业 / 畜牧 / 工业 / 生物 / 库存 / 日志
+- **鼠标交互**：播种、浇水、收获、饲喂、清理、补水补电、推进一天；空格键快速推进
+- **实时状态**：DAY 计数、电量、水量、粪肥峰值、限电告警均从引擎实时读取
+- **音乐**：左下角开关，读取 `assets/audio/bgm.wav`；无素材时用合成环境音兜底
+- **美术**：图标放 `assets/icons/<id>.png` 后自动替换字形回退
+
+截图：`out/game-screenshot.bmp`（`python tools/screenshot.py` 可重截）。
 
 ## 架构（§22.4）
 
@@ -36,7 +48,10 @@ src/
   energy.rs      太阳能/电池/离心/辐射/核反应堆（D10）
   world.rs       World + Command 单一写入口 + 06:00 固定结算顺序
   sim.rs         headless 模拟器、CSV 账本、确定性对拍
-  main.rs        CLI: info / selftest / simulate
+  win32.rs       纯 std 的 Win32 API 声明（user32/gdi32/winmm，零外部依赖）
+  client.rs      桌面游戏客户端：窗口、消息循环、GDI 绘制、命中和交互
+  audio.rs       winmm 音乐播放 + 合成环境音兜底
+  main.rs        CLI: gui / info / selftest / simulate
 ```
 
 ## 核心契约
@@ -76,6 +91,8 @@ src/
 - `tools/lldwrap.rs`：包装 `rust-lld`，自动识别 `/DLL` 并选择桩
 
 因此 `cargo build` / `cargo run` 正常；`cargo test` 因 libtest harness 依赖完整 CRT 的 `#[thread_local]` 析构器而无法运行（链接成功但运行时 TLS 初始化失败）。**所有逻辑验证已迁移到 `cargo run -- selftest` 的 headless 自检**。在装有 VS C++ Build Tools 的环境，删除 `.cargo/config.toml` 的 `linker` 覆盖即可恢复标准 `cargo test`。
+
+**关键兼容修复**：新版本 Rust std 的 `HashMap` 依赖 `ProcessPrng` + `#[thread_local]`，自制 CRT 桩无 TLS 目录会导致一用 HashMap 就段错误。引擎已全面改用 `BTreeMap`（所有 key 类型实现 `Ord`），彻底绕开该依赖，桌面 GUI 与 headless 均稳定。`.cargo/config.toml` 用 `lld-link.exe` 直接链接（无需包装器）。
 
 ## 设计文档锚点
 

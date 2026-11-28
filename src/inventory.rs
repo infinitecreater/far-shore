@@ -5,7 +5,7 @@ use crate::types::{
     clamp01_100, ActionError, ContainerRule, Effect, EntityId, ItemCategory, ItemId, ItemTag,
     Phase, StackRule,
 };
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 /// 状态掩码（§3.2）—— 按位启用状态字段，避免「物品状态爆炸」。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -225,13 +225,13 @@ impl ItemStack {
 /// 库存 —— 质量账本；所有增减必须守恒。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Inventory {
-    pub items: HashMap<ItemId, ItemStack>,
+    pub items: BTreeMap<ItemId, ItemStack>,
     pub capacity_kg: f32,
 }
 
 impl Inventory {
     pub fn new(capacity_kg: f32) -> Self {
-        Inventory { items: HashMap::new(), capacity_kg }
+        Inventory { items: BTreeMap::new(), capacity_kg }
     }
 
     pub fn amount(&self, id: &ItemId) -> f32 {
@@ -366,7 +366,7 @@ impl Device {
 /// 物品注册表 —— data/items.ron 加载后的查询入口。
 #[derive(Clone, Debug, Default)]
 pub struct ItemRegistry {
-    pub defs: HashMap<ItemId, ItemDef>,
+    pub defs: BTreeMap<ItemId, ItemDef>,
 }
 
 impl ItemRegistry {

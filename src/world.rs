@@ -15,7 +15,7 @@ use crate::ranch::{ManureWarning, Ranch};
 use crate::types::{ActionError, Effect, EntityId, ItemId, RegionId};
 use crate::rng::{daily_temperature, hash_day_region, Weather};
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 /// 全局默认种子（可用 --seed 覆盖）。
 pub const DEFAULT_SEED: u64 = 0x5A4F_5245_532D_5635;
@@ -85,8 +85,8 @@ pub struct World {
     pub biogas: BiogasState,
     pub bio: BioIndustry,
     pub energy: Energy,
-    pub devices: HashMap<EntityId, crate::inventory::Device>,
-    pub recipes: HashMap<String, Recipe>,
+    pub devices: BTreeMap<EntityId, crate::inventory::Device>,
+    pub recipes: BTreeMap<String, Recipe>,
     pub events: Vec<Event>,
     /// 累计守恒检查错误（正常应为 0）。
     pub conservation_errors: Vec<String>,
@@ -115,9 +115,9 @@ impl World {
             capacity_l: 500.0,
         });
 
-        let recipes: HashMap<String, Recipe> = Recipe::builtin()
+        let recipes: BTreeMap<String, Recipe> = Recipe::builtin()
             .into_iter().map(|r| (r.id.clone(), r)).collect();
-        let mut devices = HashMap::new();
+        let mut devices = BTreeMap::new();
         for (i, _) in recipes.iter().enumerate() {
             devices.insert(EntityId::new(100 + i as u32), crate::inventory::Device::new(EntityId::new(100 + i as u32)));
         }

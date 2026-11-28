@@ -4,9 +4,9 @@
 use crate::inventory::Inventory;
 use crate::rng::{hash_contamination, Weather};
 use crate::types::{clamp01_100, ActionError, EntityId, ItemId};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum CropKind { Bean, Wheat, Oil, Fiber, Herb, Pyrethrum, GreenManure }
 
 impl CropKind {
@@ -118,14 +118,14 @@ pub struct Farm {
     pub plots: Vec<Plot>,
     pub water_tank: f32,
     pub compost: f32,
-    pub seeds: HashMap<CropKind, u32>,
+    pub seeds: BTreeMap<CropKind, u32>,
     pub pending_effects: Vec<PendingEffect>,
 }
 
 impl Farm {
     /// M0：初始 40 堆肥建 4 块田（每块 10 kg，肥力 30）。
     pub fn new() -> Self {
-        let mut seeds = HashMap::new();
+        let mut seeds = BTreeMap::new();
         for (k, s) in [
             (CropKind::Bean, 6), (CropKind::Wheat, 4), (CropKind::Oil, 4),
             (CropKind::Fiber, 4), (CropKind::Herb, 2), (CropKind::Pyrethrum, 3),

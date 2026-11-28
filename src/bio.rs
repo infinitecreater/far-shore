@@ -3,7 +3,7 @@
 
 use crate::rng::{hash_contamination, Weather};
 use crate::types::{ActionError, EntityId, ItemId};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum StrainKind { Enzyme, OrganicAcid, Probiotic }
@@ -139,12 +139,12 @@ impl Reactor {
 pub struct BioIndustry {
     pub reactors: Vec<Reactor>,
     pub strains: Vec<Strain>,
-    pub recipes: HashMap<String, BioRecipe>,
+    pub recipes: BTreeMap<String, BioRecipe>,
 }
 
 impl BioIndustry {
     pub fn new() -> Self {
-        let mut recipes = HashMap::new();
+        let mut recipes = BTreeMap::new();
         for r in BioRecipe::builtin() { recipes.insert(r.id.clone(), r); }
         BioIndustry {
             reactors: vec![Reactor::new(EntityId(1))],

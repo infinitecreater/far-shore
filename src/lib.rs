@@ -23,3 +23,6 @@ pub mod electronics;
 pub mod energy;
 pub mod world;
 pub mod sim;
+pub mod win32;
+pub mod audio;
+pub mod client;

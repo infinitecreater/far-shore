@@ -11,7 +11,8 @@ SYS = r"C:\Windows\System32"
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "implibs")
 DLLS = ["kernel32", "ntdll", "userenv", "ws2_32", "dbghelp", "synchronization",
         "msvcrt", "advapi32", "shell32", "ole32", "bcrypt", "crypt32",
-        "kernelbase", "ucrtbase", "vcruntime140"]
+        "kernelbase", "ucrtbase", "vcruntime140",
+        "user32", "gdi32", "winmm", "msimg32", "imm32", "bcryptprimitives"]
 
 
 def pe_exports(path):

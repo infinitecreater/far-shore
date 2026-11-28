@@ -3,7 +3,7 @@
 
 use crate::rng::Weather;
 use crate::types::{ActionError, Effect, EntityId, ItemId};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 /// 通用配方（附录 A）。hours_per_day/days 用于发酵类（§22.3 8h/天口径）。
 #[derive(Clone, Debug, PartialEq)]
@@ -18,7 +18,7 @@ pub struct Recipe {
     pub days: f32,
     pub wear_cycles: u32,
     /// 未来填充：状态规则表达式（purity_out 等），由 data RON 提供。
-    pub state_rules: HashMap<String, String>,
+    pub state_rules: BTreeMap<String, String>,
 }
 
 
@@ -39,41 +39,41 @@ impl Recipe {
             Recipe { id: "metal_smelting".into(), device: "metal_furnace".into(),
                 inputs: vec![(ItemId::new("metal_ore"), 5.0), (ItemId::new("charcoal"), 2.0)],
                 outputs: vec![(ItemId::new("metal"), 3.0)], hours: 8.0, power_kw: 0.75,
-                hours_per_day: 0.0, days: 0.0, wear_cycles: 1000, state_rules: HashMap::new() },
+                hours_per_day: 0.0, days: 0.0, wear_cycles: 1000, state_rules: BTreeMap::new() },
             Recipe { id: "charcoal".into(), device: "charcoal_kiln".into(),
                 inputs: vec![(ItemId::new("straw"), 20.0)],
                 outputs: vec![(ItemId::new("charcoal"), 8.0)], hours: 4.0, power_kw: 0.5,
-                hours_per_day: 0.0, days: 0.0, wear_cycles: 1000, state_rules: HashMap::new() },
+                hours_per_day: 0.0, days: 0.0, wear_cycles: 1000, state_rules: BTreeMap::new() },
             Recipe { id: "electronics_l1".into(), device: "electronics_bench".into(),
                 inputs: vec![(ItemId::new("metal"), 1.0), (ItemId::new("mineral"), 1.0),
                              (ItemId::new("organic_acid"), 1.0)],
                 outputs: vec![(ItemId::new("electronics_l1"), 1.0)], hours: 8.0, power_kw: 0.5,
-                hours_per_day: 0.0, days: 0.0, wear_cycles: 1000, state_rules: HashMap::new() },
+                hours_per_day: 0.0, days: 0.0, wear_cycles: 1000, state_rules: BTreeMap::new() },
             Recipe { id: "spare_part".into(), device: "spare_part_machine".into(),
                 inputs: vec![(ItemId::new("metal"), 2.0)],
                 outputs: vec![(ItemId::new("spare_part"), 2.0)], hours: 8.0, power_kw: 1.5,
-                hours_per_day: 0.0, days: 0.0, wear_cycles: 1000, state_rules: HashMap::new() },
+                hours_per_day: 0.0, days: 0.0, wear_cycles: 1000, state_rules: BTreeMap::new() },
             // D11：备件机产 1 kg/个（质量守恒）。初始款 0.5 kg/个见 data/items.ron。
             // D8：酶 6 天 × 1.5 kW × 8 h = 72 kWh（不是 ×24h）。
             Recipe { id: "enzyme".into(), device: "bio_reactor".into(),
                 inputs: vec![(ItemId::new("straw"), 20.0), (ItemId::new("water"), 10.0),
                              (ItemId::new("strain_enzyme"), 1.0)],
                 outputs: vec![(ItemId::new("enzyme"), 5.0)], hours: 0.0, power_kw: 1.5,
-                hours_per_day: 8.0, days: 6.0, wear_cycles: 500, state_rules: HashMap::new() },
+                hours_per_day: 8.0, days: 6.0, wear_cycles: 500, state_rules: BTreeMap::new() },
             Recipe { id: "organic_acid".into(), device: "bio_reactor".into(),
                 inputs: vec![(ItemId::new("food"), 15.0), (ItemId::new("water"), 10.0),
                              (ItemId::new("strain_acid"), 1.0)],
                 outputs: vec![(ItemId::new("organic_acid"), 8.0)], hours: 0.0, power_kw: 1.0,
-                hours_per_day: 8.0, days: 4.0, wear_cycles: 500, state_rules: HashMap::new() },
+                hours_per_day: 8.0, days: 4.0, wear_cycles: 500, state_rules: BTreeMap::new() },
             Recipe { id: "nutrient_solution".into(), device: "bio_reactor".into(),
                 inputs: vec![(ItemId::new("water"), 10.0), (ItemId::new("probiotic"), 1.0),
                              (ItemId::new("mineral"), 0.5)],
                 outputs: vec![(ItemId::new("nutrient_solution"), 10.0)], hours: 0.0, power_kw: 0.5,
-                hours_per_day: 8.0, days: 0.08, wear_cycles: 500, state_rules: HashMap::new() },
+                hours_per_day: 8.0, days: 0.08, wear_cycles: 500, state_rules: BTreeMap::new() },
             Recipe { id: "feed".into(), device: "feed_machine".into(),
                 inputs: vec![(ItemId::new("food"), 15.0), (ItemId::new("straw"), 10.0)],
                 outputs: vec![(ItemId::new("feed"), 25.0)], hours: 8.0, power_kw: 0.5,
-                hours_per_day: 0.0, days: 0.0, wear_cycles: 1000, state_rules: HashMap::new() }]
+                hours_per_day: 0.0, days: 0.0, wear_cycles: 1000, state_rules: BTreeMap::new() }]
     }
 }
 
