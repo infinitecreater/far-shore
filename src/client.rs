@@ -320,7 +320,7 @@ unsafe fn draw_overview(hdc: HDC, app: &App, y: i32) {
         "2. 切到【农业】标签播种、浇水、收获；【畜牧】标签饲喂、清理、饮水。",
         "3. 【工业】标签补充电力和水，观察限电告警变化。",
         "4. 【日志】标签查看每一步操作与结算结果。",
-        "5. 左下角可开启 AI 生成的背景音乐（需 assets/audio/bgm.wav）。",
+        "5. 左下角可开启 AI 生成的背景音乐（assets/audio/bgm.mp3）。",
     ];
     for (i, l) in lines.iter().enumerate() { text(hdc, l, 64, y + 372 + (i as i32) * 30, TEXT, false); }
 }
