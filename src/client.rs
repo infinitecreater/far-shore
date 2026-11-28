@@ -9,11 +9,14 @@ use core::ffi::c_void;
 use std::collections::BTreeMap;
 use crate::world::{World, Command};
 use crate::iso::{self, Camera, Terrain, Zone};
+use crate::sandbox::{Fauna, OreDeposits, TerrainEdits, TileEdit, AnimalKind};
 
 const WIN_W: i32 = 1200;
 const WIN_H: i32 = 620;
 const TIMER_ID: usize = 1;
-const VIEW_TOP: i32 = 56;              // 世界视口顶部（状态栏下方）
+const STATUS_H: i32 = 56;              // 顶部状态栏高度
+const BAR_H: i32 = 36;                 // 工具栏高度（状态栏下方）
+const VIEW_TOP: i32 = STATUS_H + BAR_H; // 世界视口顶部（工具栏下方）
 const TRAY_H: i32 = 92;                // 底部建造托盘高度
 const VIEW_H: i32 = WIN_H - VIEW_TOP - TRAY_H;
 const CX: i32 = WIN_W / 2;
@@ -75,11 +78,28 @@ struct CellKey(i32, i16, i32); // x, y(layer), z
 
 struct Building { kind: BuildKind, rot: u8 }
 
+/// 当前交互工具：决定左键点世界格时做什么。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tool { Inspect, Mine, Dig, Place }
+impl Tool {
+    fn label(self) -> &'static str {
+        match self { Tool::Inspect => "查看", Tool::Mine => "采矿", Tool::Dig => "挖掘", Tool::Place => "放置" }
+    }
+    fn hotkey(self) -> &'static str {
+        match self { Tool::Inspect => "1", Tool::Mine => "2", Tool::Dig => "3", Tool::Place => "4" }
+    }
+}
+
 struct App {
     world: World,
     cam: Camera,
     buildings: BTreeMap<CellKey, Building>,
     selected_build: Option<BuildKind>,
+    tool: Tool,                     // 交互工具
+    place_terrain: Terrain,         // 放置模式下的方块类型
+    fauna: Fauna,                   // 动物群
+    deposits: OreDeposits,          // 矿点剩余储量
+    edits: TerrainEdits,            // 地形改造
     hover: Option<(i32, i32)>,      // 当前鼠标悬停格
     selected_cell: Option<CellKey>, // 点选的格
     dragging: bool,
@@ -109,13 +129,15 @@ impl App {
         world.execute(Command::FillFarmTank { liters: 80.0 }).ok();
         App {
             world, cam: Camera::new(), buildings: BTreeMap::new(),
-            selected_build: None, hover: None, selected_cell: None,
+            selected_build: None, tool: Tool::Inspect, place_terrain: Terrain::Grass,
+            fauna: Fauna::new(), deposits: OreDeposits::new(), edits: TerrainEdits::new(),
+            hover: None, selected_cell: None,
             dragging: false, last_mouse: (0, 0), paused: false, tick: 0,
             music_on: false, day_phase: 0.25,
             log: vec![
                 "系统启动 / FAR SHORE v5.2 · 2.5D 等距沙盒".into(),
-                "WASD 平移 · 滚轮缩放 · Q/E 切层 · 底部选建筑后点击放置".into(),
-                "空格推进一天（引擎 06:00 结算链）。右键删除建筑。".into(),
+                "工具栏 1查看 2采矿 3挖掘 4放置 · 底部选建筑后点击放置".into(),
+                "采矿入货舱 · 挖掘降低地形 · 放置垫高地块。空格推进一天。".into(),
             ],
         }
     }
@@ -139,25 +161,118 @@ impl App {
         None
     }
 
+    /// 工具栏命中：返回 (工具, 是否点击了放置类型切换)。
+    fn bar_hit(&self, mx: i32, my: i32) -> Option<(Tool, bool)> {
+        if my < STATUS_H || my >= VIEW_TOP { return None; }
+        let tools = [Tool::Inspect, Tool::Mine, Tool::Dig, Tool::Place];
+        let bw = 96; let start = 300;
+        for (i, t) in tools.iter().enumerate() {
+            let x = start + i as i32 * bw;
+            if mx >= x && mx < x + bw - 6 { return Some((*t, false)); }
+        }
+        // 放置类型切换（草地/沙地/岩地/水/林地/雪原）
+        let px0 = 300 + 4 * bw + 20;
+        for i in 0..6 {
+            let x = px0 + i as i32 * 46;
+            if mx >= x && mx < x + 42 { return Some((Tool::Place, true)); }
+        }
+        None
+    }
+
+    /// 放置类型索引（与 draw_bar 中的顺序一致）。
+    fn place_kind_at(&self, idx: usize) -> Terrain {
+        match idx { 0 => Terrain::Grass, 1 => Terrain::Sand, 2 => Terrain::Rock,
+                    3 => Terrain::Water, 4 => Terrain::Forest, _ => Terrain::Snow }
+    }
+
+    fn place_kind_index(&self) -> usize {
+        match self.place_terrain {
+            Terrain::Grass => 0, Terrain::Sand => 1, Terrain::Rock => 2,
+            Terrain::Water => 3, Terrain::Forest => 4, _ => 5,
+        }
+    }
+
     fn on_left_down(&mut self, mx: i32, my: i32) {
+        // 顶部工具栏：选工具 / 切放置类型
+        if let Some((t, is_place_pick)) = self.bar_hit(mx, my) {
+            if is_place_pick {
+                // 判断点击了哪个放置类型
+                let px0 = 300 + 4 * 96 + 20;
+                let idx = ((mx - px0) / 46).max(0) as usize;
+                self.place_terrain = self.place_kind_at(idx.min(5));
+                self.tool = Tool::Place;
+                self.push_log(format!("放置方块: {}", terrain_label(self.place_terrain)));
+            } else {
+                self.tool = t;
+                if t != Tool::Place { self.selected_build = None; }
+            }
+            return;
+        }
         // 底部托盘：选建筑
         if let Some(k) = self.tray_hit(mx, my) {
             self.selected_build = if self.selected_build == Some(k) { None } else { Some(k) };
+            if self.selected_build.is_some() { self.tool = Tool::Inspect; }
             return;
         }
         // 左下音乐开关
         if mx < 160 && my > WIN_H - TRAY_H - 10 { self.toggle_music(); return; }
-        // 世界区域：放置或选中
+        // 世界区域：按当前工具分派
         if my >= VIEW_TOP && my < WIN_H - TRAY_H {
             let (gx, gz) = iso::unproject(mx, my, self.cam.layer, &self.cam, CX, CY);
             let key = CellKey(gx, self.cam.layer, gz);
+            // 建筑放置优先（选了建筑时）
             if let Some(kind) = self.selected_build {
                 self.buildings.insert(key, Building { kind, rot: 0 });
                 self.push_log(format!("建造 {} @ ({}, y{}, {})", kind.label(), gx, self.cam.layer, gz));
-            } else {
-                self.selected_cell = Some(key);
+                return;
+            }
+            match self.tool {
+                Tool::Inspect => { self.selected_cell = Some(key); }
+                Tool::Mine => self.do_mine(gx, gz),
+                Tool::Dig => self.do_dig(gx, gz),
+                Tool::Place => self.do_place(gx, gz),
             }
         }
+    }
+
+    /// 采矿：从矿点采出原矿入货舱（§20 mine 动作），不可再生。
+    fn do_mine(&mut self, gx: i32, gz: i32) {
+        let info = iso::tile_at(gx, gz);
+        let kind = match info.ore_kind {
+            Some(k) => k,
+            None => { self.push_log(format!("({},{}) 无矿脉", gx, gz)); return; }
+        };
+        let kg = self.deposits.mine(gx, gz);
+        if kg <= 0.0 {
+            self.push_log(format!("{} @ ({},{}) 已枯竭", kind.label(), gx, gz));
+            return;
+        }
+        use crate::inventory::ItemState;
+        let got = self.world.cargo.add(crate::types::ItemId::new(kind.item_id()), kg, ItemState::default())
+            .unwrap_or(0.0);
+        let left = self.deposits.reserve(gx, gz);
+        self.push_log(format!("开采 {} {:.1}kg（品位 {}%）→ 货舱，余 {:.0}kg",
+            kind.label(), got, info.ore_pct, left));
+    }
+
+    /// 挖掘：降低地形高度一层，可穿过矿脉并留下改造记录。
+    fn do_dig(&mut self, gx: i32, gz: i32) {
+        let base = iso::tile_at(gx, gz);
+        let cur = self.edits.height(gx, gz, base.height);
+        if cur <= -3 { self.push_log(format!("({},{}) 已到最低层", gx, gz)); return; }
+        self.edits.apply(gx, gz, TileEdit { height_delta: cur - 1 - base.height, place: None });
+        self.push_log(format!("挖掘 ({},{}) y{} → y{}", gx, gz, cur, cur - 1));
+    }
+
+    /// 放置方块：抬高地形一层并铺指定地形（§14 分层建造）。
+    fn do_place(&mut self, gx: i32, gz: i32) {
+        let base = iso::tile_at(gx, gz);
+        let cur = self.edits.height(gx, gz, base.height);
+        if cur >= 8 { self.push_log(format!("({},{}) 已到最高层", gx, gz)); return; }
+        self.edits.apply(gx, gz, TileEdit { height_delta: cur + 1 - base.height,
+                                            place: Some(self.place_terrain) });
+        self.push_log(format!("放置 {} @ ({},{}) y{} → y{}",
+            terrain_label(self.place_terrain), gx, gz, cur, cur + 1));
     }
 
     fn on_right_down(&mut self, mx: i32, my: i32) {
@@ -212,13 +327,19 @@ impl App {
 }
 
 // ---- 绘制辅助 ---------------------------------------------------------------
+fn terrain_label(t: Terrain) -> &'static str {
+    match t { Terrain::Grass => "草地", Terrain::Sand => "沙地", Terrain::Rock => "岩地",
+              Terrain::Water => "水", Terrain::Forest => "林地", Terrain::Snow => "雪原",
+              Terrain::DeepWater => "深水", Terrain::Ore => "矿脉" }
+}
+
 unsafe fn text(hdc: HDC, s: &str, x: i32, y: i32, color: COLORREF, bold: bool) {
     let w = utf16(s);
     let old = SetTextColor(hdc, color);
-    let mut rng: i32 = 0;
-    let _ = &mut rng;
+    let old_bk = SetBkMode(hdc, 1); // TRANSPARENT：避免文字带白色背景块
     TextOutW(hdc, x, y, w.as_ptr(), (w.len() - 1) as i32);
     SetTextColor(hdc, old);
+    SetBkMode(hdc, old_bk);
     let _ = bold;
 }
 
@@ -271,24 +392,32 @@ unsafe fn draw_world(hdc: HDC, app: &App) {
             let gz = d - gx;
             if gz < minz || gz > maxz { continue; }
             let info = iso::tile_at(gx, gz);
-            let gh = info.height as i16;
+            // 应用地形改造（挖低/垫高/放置）
+            let gh = app.edits.height(gx, gz, info.height) as i16;
+            let terrain = app.edits.terrain(gx, gz, info.terrain);
             // 只画地表层附近的地形（当前层 ± 1），实现分层视觉
             if gh < layer - 1 || gh > layer + 2 { continue; }
 
-            let mut col = info.terrain.color();
-            // 矿脉高亮
-            if info.ore_grade > 0 { col = 0x7A_6A_4A; }
+            let mut col = terrain.color();
+            let mut ore_col = None;
+            // 矿脉高亮：用矿种专属颜色
+            if info.ore_grade > 0 {
+                if let Some(k) = info.ore_kind { ore_col = Some(k.color()); }
+                col = ore_col.unwrap_or(0x7A_6A_4A);
+            }
             // 昼夜调光（白天足够亮，夜晚保留可见度）
             let light = 0.82 + 0.18 * (app.day_phase * core::f32::consts::TAU).sin().max(0.0);
             let thickness = ((gh - layer + 2).max(0) * 8) as i32;
             iso::draw_tile(hdc, gx, gz, layer, &app.cam, CX, CY, shade_c(col, light), thickness, false);
 
-            // 矿点标记（小菱形）
+            // 矿点标记（小菱形 + 品位点）；枯竭矿点变暗
             if info.ore_grade > 0 && gh == layer {
                 let (px, py) = iso::project(gx, gz, layer, &app.cam, CX, CY);
                 let r = 3 + info.ore_grade as i32 / 2;
+                let depleted = *app.deposits.depleted.get(&(gx, gz)).unwrap_or(&false);
+                let oc = if depleted { 0x50_50_50 } else { ore_col.unwrap_or(AMBER) };
                 let pts = [POINT{x:px,y:py-r}, POINT{x:px+r,y:py}, POINT{x:px,y:py+r}, POINT{x:px-r,y:py}];
-                let b = CreateSolidBrush(AMBER);
+                let b = CreateSolidBrush(oc);
                 let old = SelectObject(hdc, b as HGDIOBJ);
                 Polygon(hdc, pts.as_ptr(), 4);
                 SelectObject(hdc, old);
@@ -301,6 +430,26 @@ unsafe fn draw_world(hdc: HDC, app: &App) {
                                b.kind.color(), app.selected_cell == Some(CellKey(gx, layer, gz)));
             }
         }
+    }
+
+    // 动物层：在世界瓦片之后绘制，按深度排序保证遮挡关系。
+    // 用屏幕投影做真正的视口裁剪（等距投影下方块半径≠可见范围），只画落在屏幕内的。
+    let animals = app.fauna.visible(app.cam.cx, app.cam.cz, 40.0);
+    let mut adraw: Vec<(i32, i32, i32, AnimalKind)> = Vec::new();
+    for a in animals {
+        let (ax, az) = a.pos(app.tick);
+        let gx = ax as i32; let gz = az as i32;
+        // 跳过水域上的动物（游走可能越界到水里）
+        let info = iso::tile_at(gx, gz);
+        if matches!(info.terrain, Terrain::DeepWater | Terrain::Water) { continue; }
+        let gh = app.edits.height(gx, gz, info.height) as i16;
+        let (px, py) = iso::project_f(ax, az, gh, &app.cam, CX, CY);
+        if px < 8 || px > WIN_W - 8 || py < VIEW_TOP + 8 || py > WIN_H - TRAY_H - 8 { continue; }
+        adraw.push((gx + gz, px, py, a.kind));
+    }
+    adraw.sort_by_key(|v| v.0);
+    for (_, px, py, kind) in adraw {
+        draw_animal(hdc, px, py, kind, app.cam.zoom);
     }
 
     // 悬停格高亮
@@ -322,6 +471,29 @@ unsafe fn draw_world(hdc: HDC, app: &App) {
     }
 }
 
+/// 画一只动物：椭圆身体 + 头 + 腿，带轻微上下浮动。
+unsafe fn draw_animal(hdc: HDC, px: i32, py: i32, kind: AnimalKind, zoom: f64) {
+    let s = ((kind.size() as f64) * zoom).max(2.0) as i32;
+    let bob = ((py as f64 * 0.7) as i32) % 2; // 用坐标做轻微相位差，免全局状态
+    let cy = py - s - bob;
+    let col = kind.color();
+    // 腿
+    let pen = CreatePen(0, 1, shade_c(col, 0.7));
+    let oldp = SelectObject(hdc, pen as HGDIOBJ);
+    MoveToEx(hdc, px - s / 2, cy + s, core::ptr::null_mut());
+    LineTo(hdc, px - s / 2, cy + s + 3);
+    MoveToEx(hdc, px + s / 2, cy + s, core::ptr::null_mut());
+    LineTo(hdc, px + s / 2, cy + s + 3);
+    SelectObject(hdc, oldp); DeleteObject(pen as HGDIOBJ);
+    // 身体 + 头（同一画刷）
+    let b = CreateSolidBrush(col);
+    let old = SelectObject(hdc, b as HGDIOBJ);
+    Ellipse(hdc, px - s, cy - s / 2, px + s, cy + s);
+    let hs = (s * 2 / 3).max(2);
+    Ellipse(hdc, px + s - hs / 2, cy - s / 2 - hs / 2, px + s + hs / 2, cy - s / 2 + hs / 2);
+    SelectObject(hdc, old); DeleteObject(b as HGDIOBJ);
+}
+
 unsafe fn shade_c(c: COLORREF, f: f32) -> COLORREF {
     let r = (((c & 0xFF) as f32) * f).clamp(0.0, 255.0) as u32;
     let g = ((((c >> 8) & 0xFF) as f32) * f).clamp(0.0, 255.0) as u32;
@@ -333,32 +505,40 @@ unsafe fn shade_c(c: COLORREF, f: f32) -> COLORREF {
 
 unsafe fn draw_hud(hdc: HDC, app: &App) {
     // 顶部状态栏
-    rect_fill(hdc, 0, 0, WIN_W, VIEW_TOP, PANEL);
-    frame(hdc, 0, VIEW_TOP - 1, WIN_W, 1, LINE);
+    rect_fill(hdc, 0, 0, WIN_W, STATUS_H, PANEL);
+    frame(hdc, 0, STATUS_H - 1, WIN_W, 1, LINE);
     let p = &app.world.power;
-    let daytxt = format!("远岸 FAR SHORE   │   DAY {:03}   时刻 {:02}:00   │   电 {:.1}/{:.0} kWh   水 {:.0} L   │   层 y{}   缩放 {:.1}x   │   {}",
+    let cen = &app.fauna.last_census;
+    let daytxt = format!("远岸 FAR SHORE   │   DAY {:03} {:02}:00   │   电 {:.0}kWh   水 {:.0}L   货舱 {:.0}kg   │   层 y{} {:.1}x   │   动物 鸡{} 羊{} 牛{}",
         app.world.day, (app.day_phase * 24.0) as i32,
-        p.stored_kwh, p.batteries.iter().map(|b| b.capacity_kwh).sum::<f32>(),
-        app.world.water.tank_capacity_l, app.cam.layer, app.cam.zoom,
-        app.world.region.0);
-    text(hdc, &daytxt, 16, 18, ACCENT, true);
-    let hint = "WASD 移动  ·  滚轮缩放  ·  Q/E 切层  ·  空格推进一天  ·  底部选建筑后点击放置  ·  右键拆除";
-    text(hdc, hint, 16, 38, DIM, false);
+        p.stored_kwh, app.world.water.tank_capacity_l, app.world.cargo.total_kg(),
+        app.cam.layer, app.cam.zoom, cen[0], cen[1], cen[2]);
+    text(hdc, &daytxt, 16, 8, ACCENT, true);
+    let hint = "WASD 移动 · 滚轮缩放 · Q/E 切层 · 空格推进一天 · 1查看 2采矿 3挖掘 4放置 · 右键拆除";
+    text(hdc, hint, 16, 32, DIM, false);
+
+    // 工具栏（状态栏下方）
+    draw_bar(hdc, app);
 
     // 选中格信息卡（右上）
     if let Some(CellKey(gx, gy, gz)) = app.selected_cell {
         let info = iso::tile_at(gx, gz);
         let bx = WIN_W - 300; let by = VIEW_TOP + 14;
-        rect_fill(hdc, bx, by, 286, 132, PANEL2);
-        frame(hdc, bx, by, 286, 132, LINE);
+        rect_fill(hdc, bx, by, 286, 150, PANEL2);
+        frame(hdc, bx, by, 286, 150, LINE);
         text(hdc, "格信息 / CELL", bx + 12, by + 10, ACCENT, true);
+        let ore_line = if let Some(k) = info.ore_kind {
+            let left = app.deposits.reserve_cloned(gx, gz);
+            format!("矿脉  {} {}% · 余 {:.0}kg", k.label(), info.ore_pct, left)
+        } else { "矿脉  无".into() };
         let lines = [
             format!("坐标  ({}, y{}, {})", gx, gy, gz),
-            format!("地形  {}", info.terrain.label()),
+            format!("地形  {}", terrain_label(app.edits.terrain(gx, gz, info.terrain))),
             format!("资源带  {}", info.zone.label()),
-            format!("矿脉  {}", if info.ore_grade > 0 { format!("品位 {}", info.ore_grade) } else { "无".into() }),
+            ore_line,
             format!("建筑  {}", app.buildings.get(&CellKey(gx, gy, gz))
                 .map(|b| b.kind.label().to_string()).unwrap_or_else(|| "空".into())),
+            format!("工具  {}", app.tool.label()),
         ];
         for (i, l) in lines.iter().enumerate() { text(hdc, l, bx + 12, by + 36 + i as i32 * 18, TEXT, false); }
     }
@@ -366,11 +546,13 @@ unsafe fn draw_hud(hdc: HDC, app: &App) {
     // 小地图（右下，俯视）
     draw_minimap(hdc, app);
 
-    // 最近日志（左下，音乐开关上方）
-    let logx = 12; let logy = WIN_H - TRAY_H - 118;
+    // 最近日志（左下，音乐开关上方）：带深色背景框，避免与地图线条混叠。
+    let logx = 12; let logy = WIN_H - TRAY_H - 122;
     let recent: Vec<&String> = app.log.iter().rev().take(5).collect();
+    rect_fill(hdc, logx - 6, logy - 6, 420, 5 * 18 + 10, PANEL2);
+    frame(hdc, logx - 6, logy - 6, 420, 5 * 18 + 10, LINE);
     for (i, l) in recent.iter().enumerate() {
-        text(hdc, l, logx, logy + i as i32 * 18, if i == 0 { TEXT } else { DIM }, false);
+        text(hdc, l, logx, logy + i as i32 * 18, if i == 0 { ACCENT } else { DIM }, false);
     }
 
     // 底部建造托盘
@@ -395,6 +577,38 @@ unsafe fn draw_hud(hdc: HDC, app: &App) {
     rect_fill(hdc, 12, ty + 8, 130, TRAY_H - 16, if app.music_on { PANEL2 } else { BG });
     frame(hdc, 12, ty + 8, 130, TRAY_H - 16, if app.music_on { ACCENT } else { LINE });
     text(hdc, mlabel, 24, ty + 34, if app.music_on { ACCENT } else { DIM }, app.music_on);
+}
+
+/// 工具栏：1查看 2采矿 3挖掘 4放置 + 放置方块类型选择。
+unsafe fn draw_bar(hdc: HDC, app: &App) {
+    rect_fill(hdc, 0, STATUS_H, WIN_W, BAR_H, PANEL2);
+    frame(hdc, 0, VIEW_TOP - 1, WIN_W, 1, LINE);
+    let tools = [Tool::Inspect, Tool::Mine, Tool::Dig, Tool::Place];
+    let bw = 96; let start = 300;
+    for (i, t) in tools.iter().enumerate() {
+        let x = start + i as i32 * bw;
+        let sel = app.tool == *t;
+        rect_fill(hdc, x, STATUS_H + 5, bw - 6, BAR_H - 10, if sel { PANEL } else { BG });
+        frame(hdc, x, STATUS_H + 5, bw - 6, BAR_H - 10, if sel { ACCENT } else { LINE });
+        let label = format!("{} {}", t.hotkey(), t.label());
+        text(hdc, &label, x + 12, STATUS_H + 13, if sel { ACCENT } else { TEXT }, sel);
+    }
+    // 放置类型色块
+    let px0 = 300 + 4 * bw + 20;
+    let kinds = [Terrain::Grass, Terrain::Sand, Terrain::Rock, Terrain::Water,
+                 Terrain::Forest, Terrain::Snow];
+    text(hdc, "方块:", px0 - 52, STATUS_H + 13, DIM, false);
+    let cur_idx = app.place_kind_index();
+    for (i, k) in kinds.iter().enumerate() {
+        let x = px0 + i as i32 * 46;
+        rect_fill(hdc, x, STATUS_H + 7, 42, BAR_H - 14, k.color());
+        if app.tool == Tool::Place && i == cur_idx {
+            frame(hdc, x - 2, STATUS_H + 5, 46, BAR_H - 10, ACCENT);
+        } else { frame(hdc, x, STATUS_H + 7, 42, BAR_H - 14, LINE); }
+    }
+    // 右侧提示当前工具
+    let tip = format!("当前: {}", app.tool.label());
+    text(hdc, &tip, WIN_W - 120, STATUS_H + 13, ACCENT, true);
 }
 
 unsafe fn draw_minimap(hdc: HDC, app: &App) {
@@ -453,6 +667,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM
             app_with!(|a: &mut App| {
                 a.update_input();
                 a.tick += 1;
+                // 相机附近区块按需生成动物（无限地图适配）
+                if a.tick % 15 == 0 { a.fauna.ensure_near(a.cam.cx, a.cam.cz); }
                 if !a.paused && a.tick % 120 == 0 { // 每 ~60s 推进一个昼夜刻
                     a.day_phase = (a.day_phase + 1.0 / 96.0) % 1.0;
                 }
@@ -508,7 +724,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM
                 0x20 => app_with!(|a: &mut App| a.advance_day()),          // Space
                 0x51 => app_with!(|a: &mut App| a.cam.layer = (a.cam.layer - 1).max(-3)), // Q
                 0x45 => app_with!(|a: &mut App| a.cam.layer = (a.cam.layer + 1).min(8)),  // E
-                0x1B => app_with!(|a: &mut App| a.selected_build = None),  // Esc
+                0x1B => app_with!(|a: &mut App| { a.selected_build = None; a.tool = Tool::Inspect; }), // Esc
+                0x31 => app_with!(|a: &mut App| { a.tool = Tool::Inspect; a.selected_build = None; }), // 1
+                0x32 => app_with!(|a: &mut App| { a.tool = Tool::Mine; a.selected_build = None; }),    // 2
+                0x33 => app_with!(|a: &mut App| { a.tool = Tool::Dig; a.selected_build = None; }),     // 3
+                0x34 => app_with!(|a: &mut App| { a.tool = Tool::Place; a.selected_build = None; }),   // 4
                 _ => {}
             }
             InvalidateRect(hwnd, core::ptr::null(), FALSE); 0

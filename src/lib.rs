@@ -26,4 +26,5 @@ pub mod sim;
 pub mod win32;
 pub mod audio;
 pub mod iso;
+pub mod sandbox;
 pub mod client;

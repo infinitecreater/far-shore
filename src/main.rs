@@ -89,6 +89,36 @@ fn main() {
             }
             far_shore::client::run();
         },
+        Some("faunainfo") => {
+            // 调试：输出相机附近生成的动物数量与种类统计。
+            use far_shore::sandbox::Fauna;
+            let mut f = Fauna::new();
+            f.ensure_near(0.0, 0.0);
+            println!("动物合计 {} 只：鸡 {} / 羊 {} / 牛 {}",
+                f.animals.len(), f.last_census[0], f.last_census[1], f.last_census[2]);
+        },
+        Some("orepos") => {
+            // 调试：输出视口内矿点的屏幕（客户端）坐标与矿种，供点击验证。
+            use far_shore::iso::{self, Camera};
+            let cam = Camera::new();
+            let cx = 600; let cy = 92 + (620 - 92 - 92) / 2;
+            let mut n = 0;
+            for gx in -12..=12 {
+                for gz in -12..=12 {
+                    let t = iso::tile_at(gx, gz);
+                    if t.ore_grade == 0 { continue; }
+                    let (px, py) = iso::project(gx, gz, 0, &cam, cx, cy);
+                    if px > 20 && px < 1180 && py > 110 && py < 500 {
+                        let k = t.ore_kind.map(|k| k.label()).unwrap_or("?");
+                        println!("矿 ({},{}) {} 品位{}% 储量{:.0}kg screen=({},{})",
+                            gx, gz, k, t.ore_pct, t.ore_reserve, px, py);
+                        n += 1;
+                        if n >= 12 { break; }
+                    }
+                }
+                if n >= 12 { break; }
+            }
+        },
         Some("mapinfo") => {
             use far_shore::iso::tile_at;
             use std::collections::BTreeMap;

@@ -43,6 +43,17 @@ pub fn project(gx: i32, gz: i32, gy: i16, cam: &Camera, vx: i32, vy: i32) -> (i3
     (sx as i32, sy as i32)
 }
 
+/// 浮点世界坐标 → 屏幕像素（动物等连续位置用）。
+#[inline]
+pub fn project_f(gx: f64, gz: f64, gy: i16, cam: &Camera, vx: i32, vy: i32) -> (i32, i32) {
+    let z = cam.zoom;
+    let dx = (gx - cam.cx) - (gz - cam.cz);
+    let dy = (gx - cam.cx) + (gz - cam.cz);
+    let sx = vx as f64 + dx * (TW as f64 / 2.0) * z;
+    let sy = vy as f64 + dy * (TH as f64 / 2.0) * z - gy as f64 * LH as f64 * z;
+    (sx as i32, sy as i32)
+}
+
 /// 屏幕像素 → 世界格（当前层平面 gy）。用于鼠标点选格子。
 #[inline]
 pub fn unproject(sx: i32, sy: i32, gy: i16, cam: &Camera, vx: i32, vy: i32) -> (i32, i32) {
@@ -154,22 +165,100 @@ impl Zone {
     }
 }
 
+// ---- 矿种（设计文档 §13.1 资源带梯度 + §3 物品表）--------------------------
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum OreKind {
+    MetalOre, Mineral, Limestone, SilicaSand,       // 近带
+    Coal, Sulfur, Phosphate,                        // 中带
+    Bauxite, Lithium, Titanium, Chromite, Nickel,   // 远带
+    RareEarth, Uranium,                             // 极远带
+}
+
+impl OreKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            OreKind::MetalOre => "金属矿", OreKind::Mineral => "矿物",
+            OreKind::Limestone => "石灰石", OreKind::SilicaSand => "硅砂",
+            OreKind::Coal => "煤", OreKind::Sulfur => "硫磺", OreKind::Phosphate => "磷矿",
+            OreKind::Bauxite => "铝土矿", OreKind::Lithium => "锂矿", OreKind::Titanium => "钛铁矿",
+            OreKind::Chromite => "铬矿", OreKind::Nickel => "镍矿",
+            OreKind::RareEarth => "稀土", OreKind::Uranium => "铀矿",
+        }
+    }
+    /// 对应 data.rs 的物品 id（采矿入 cargo 用）。
+    pub fn item_id(self) -> &'static str {
+        match self {
+            OreKind::MetalOre => "metal_ore", OreKind::Mineral => "mineral",
+            OreKind::Limestone => "limestone", OreKind::SilicaSand => "silica_sand",
+            OreKind::Coal => "coal", OreKind::Sulfur => "sulfur", OreKind::Phosphate => "phosphate",
+            OreKind::Bauxite => "bauxite", OreKind::Lithium => "lithium_ore",
+            OreKind::Titanium => "ilmenite", OreKind::Chromite => "chromite",
+            OreKind::Nickel => "nickel_ore", OreKind::RareEarth => "rare_earth",
+            OreKind::Uranium => "uranium_ore",
+        }
+    }
+    pub fn color(self) -> COLORREF {
+        match self {
+            OreKind::MetalOre => 0x9A_8C_6A, OreKind::Mineral => 0x6A_8C_9A,
+            OreKind::Limestone => 0xB0_AE_9E, OreKind::SilicaSand => 0xC2_B8_8A,
+            OreKind::Coal => 0x3A_3A_3E, OreKind::Sulfur => 0xC8_B4_3A,
+            OreKind::Phosphate => 0x7A_9A_5A, OreKind::Bauxite => 0x9A_6A_4A,
+            OreKind::Lithium => 0xB8_A8_C8, OreKind::Titanium => 0x8A_9A_A8,
+            OreKind::Chromite => 0x6A_7A_5A, OreKind::Nickel => 0x7A_A8_8A,
+            OreKind::RareEarth => 0xC8_7A_B8, OreKind::Uranium => 0x4A_C8_5A,
+        }
+    }
+    /// 按资源带确定性挑选矿种（§13.1：近带低品位常见矿，远带稀有矿）。
+    pub fn pick(zone: Zone, gx: i32, gz: i32) -> OreKind {
+        let r = rand01(gx as i64, gz as i64, SEED ^ 0x5EED_5EED);
+        match zone {
+            Zone::Near => {
+                if r < 0.35 { OreKind::MetalOre } else if r < 0.60 { OreKind::Mineral }
+                else if r < 0.80 { OreKind::Limestone } else { OreKind::SilicaSand }
+            }
+            Zone::Mid => {
+                if r < 0.30 { OreKind::MetalOre } else if r < 0.50 { OreKind::Mineral }
+                else if r < 0.65 { OreKind::Coal } else if r < 0.80 { OreKind::Sulfur }
+                else { OreKind::Phosphate }
+            }
+            Zone::Far => {
+                if r < 0.25 { OreKind::MetalOre } else if r < 0.40 { OreKind::Mineral }
+                else if r < 0.52 { OreKind::Bauxite } else if r < 0.62 { OreKind::Lithium }
+                else if r < 0.74 { OreKind::Titanium } else if r < 0.87 { OreKind::Chromite }
+                else { OreKind::Nickel }
+            }
+            Zone::Extreme => {
+                if r < 0.40 { OreKind::MetalOre } else if r < 0.65 { OreKind::RareEarth }
+                else { OreKind::Uranium }
+            }
+        }
+    }
+}
+
 /// 单个格子的静态信息（即时计算，无需存储整张地图 → 无限）。
 #[derive(Clone, Copy)]
 pub struct TileInfo {
     pub terrain: Terrain,
     pub height: i8,       // 地表所在层 y
     pub zone: Zone,
-    pub ore_grade: u8,    // 0 = 非矿，1-5 品位
+    pub ore_grade: u8,    // 0 = 非矿，1-5 品位等级（兼容旧绘制）
+    pub ore_kind: Option<OreKind>, // 矿种
+    pub ore_pct: u8,      // 品位百分比（Fe 45-72%，§13.1）
+    pub ore_reserve: f32, // 该矿点初始储量 kg（运行时可被开采消耗）
 }
 
 const SEED: u64 = 0x4641_5253_484F_5245; // "FARSHORE"
 
 /// 查询任意格（无限地图核心：纯函数，坐标任意大都可以）。
 pub fn tile_at(gx: i32, gz: i32) -> TileInfo {
-    let h = fbm(gx as f64 * 0.012, gz as f64 * 0.012, SEED);
+    let h0 = fbm(gx as f64 * 0.012, gz as f64 * 0.012, SEED);
+    // 出生地隆起：以原点为中心的平滑陆地台地（半径 ~14 格），保证开局是陆地、有动物。
+    // 用多项式衰减替代 exp，避免依赖自制 CRT 未导出的数学符号。
+    let bd = ((gx as f64).powi(2) + (gz as f64).powi(2)).sqrt();
+    let bump = if bd < 16.0 { 0.26 * (1.0 - bd / 16.0) } else { 0.0 };
+    let h = h0 + bump;
     let detail = value_noise(gx as f64 * 0.09, gz as f64 * 0.09, SEED ^ 0x1234);
-    let dist = ((gx as f64).powi(2) + (gz as f64).powi(2)).sqrt();
+    let dist = bd;
     let zone = Zone::from_dist(dist);
 
     // 阈值按 fbm 真实分位数校准（min .18 / p25 .31 / p50 .40 / p75 .49 / max .72）。
@@ -189,12 +278,37 @@ pub fn tile_at(gx: i32, gz: i32) -> TileInfo {
                                   Zone::Far => 0.15, Zone::Extreme => 0.22 };
     let can_ore = matches!(terrain, Terrain::Rock | Terrain::Grass | Terrain::Forest | Terrain::Snow);
     let hit = rand01(gx as i64, gz as i64, SEED ^ 0xABCDEF) < ore_chance;
-    let ore_grade = if can_ore && hit {
+    let (ore_grade, ore_kind, ore_pct, ore_reserve) = if can_ore && hit {
+        let kind = OreKind::pick(zone, gx, gz);
         let base = match zone { Zone::Near => 1, Zone::Mid => 2, Zone::Far => 3, Zone::Extreme => 4 };
-        base + (rand01(gx as i64, gz as i64, SEED ^ 0x42) * 2.0) as u8
-    } else { 0 };
+        // 品位百分比：近带 Fe 45-50% → 极远带 68-72%（§13.1）
+        let pct: u8 = match zone {
+            Zone::Near => 45 + (rand01(gx as i64, gz as i64, SEED ^ 0x31) * 6.0) as u8,
+            Zone::Mid  => 55 + (rand01(gx as i64, gz as i64, SEED ^ 0x32) * 6.0) as u8,
+            Zone::Far  => 62 + (rand01(gx as i64, gz as i64, SEED ^ 0x33) * 7.0) as u8,
+            Zone::Extreme => 68 + (rand01(gx as i64, gz as i64, SEED ^ 0x34) * 5.0) as u8,
+        };
+        // 储量：金属近带 60-70 → 极远 300-500（§13.1），矿物约为金属 2/3
+        let metal_base: f32 = match zone {
+            Zone::Near => 65.0, Zone::Mid => 90.0, Zone::Far => 175.0, Zone::Extreme => 400.0,
+        };
+        let jitter = (1.0 + (rand01(gx as i64, gz as i64, SEED ^ 0x77) - 0.5) * 0.3) as f32;
+        let reserve = if matches!(kind, OreKind::MetalOre) { metal_base }
+                      else { metal_base * 0.65 } * jitter;
+        (base + (rand01(gx as i64, gz as i64, SEED ^ 0x42) * 2.0) as u8,
+         Some(kind), pct, reserve)
+    } else { (0, None, 0, 0.0) };
 
-    TileInfo { terrain, height, zone, ore_grade }
+    TileInfo { terrain, height, zone, ore_grade, ore_kind, ore_pct, ore_reserve }
+}
+
+/// 开矿消耗：返回该矿点新的剩余储量（不会低于 0）。矿点储量存在客户端运行时 BTreeMap 中，
+/// 这里给出一次性采出量：每单位 30s / 5 kg（§20 mine 动作简化）。
+pub fn mine_yield(reserve: f32, grade_pct: u8) -> (f32, f32) {
+    let take = 5.0_f32.min(reserve);
+    // 金属矿按品位折算纯金属提示，矿物原样；返回（采出原矿 kg，剩余储量 kg）
+    let _ = grade_pct;
+    (take, reserve - take)
 }
 
 // ---- GDI 绘制原语 -----------------------------------------------------------
