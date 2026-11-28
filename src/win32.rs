@@ -178,6 +178,9 @@ extern "system" {
     pub fn InvalidateRect(hwnd: HWND, lp_rect: *const RECT, erase: BOOL) -> BOOL;
     pub fn LoadImageW(hinst: HINSTANCE, name: *const u16, img_type: u32, cx: i32, cy: i32,
         load: u32) -> HGDIOBJ;
+    pub fn GetAsyncKeyState(v_key: i32) -> i16;
+    pub fn SetCapture(hwnd: HWND) -> HWND;
+    pub fn ReleaseCapture() -> BOOL;
 }
 
 #[link(name = "gdi32")]
@@ -205,7 +208,15 @@ extern "system" {
     pub fn DeleteDC(hdc: HDC) -> BOOL;
     pub fn BitBlt(hdc_dst: HDC, x_dst: i32, y_dst: i32, width: i32, height: i32,
         hdc_src: HDC, x_src: i32, y_src: i32, rop: u32) -> BOOL;
+    pub fn Polygon(hdc: HDC, points: *const POINT, count: i32) -> BOOL;
+    pub fn Ellipse(hdc: HDC, left: i32, top: i32, right: i32, bottom: i32) -> BOOL;
+    pub fn SetPixel(hdc: HDC, x: i32, y: i32, color: COLORREF) -> COLORREF;
 }
+
+// 输入消息
+pub const WM_LBUTTONUP: UINT = 0x0202;
+pub const WM_RBUTTONDOWN: UINT = 0x0204;
+pub const WM_MOUSEWHEEL: UINT = 0x020A;
 
 // LoadImageW 参数
 pub const IMAGE_BITMAP: u32 = 0;

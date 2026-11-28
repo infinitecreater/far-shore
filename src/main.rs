@@ -89,6 +89,35 @@ fn main() {
             }
             far_shore::client::run();
         },
+        Some("mapinfo") => {
+            use far_shore::iso::tile_at;
+            use std::collections::BTreeMap;
+            let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+            let mut ores = 0usize;
+            let mut hs: Vec<f64> = Vec::new();
+            for x in -30..=30 {
+                for z in -30..=30 {
+                    let t = tile_at(x, z);
+                    *counts.entry(t.terrain.label()).or_insert(0) += 1;
+                    if t.ore_grade > 0 { ores += 1; }
+                }
+            }
+            // 用公共采样近似高度分布（tile 不直接暴露 h，这里只列地形）
+            println!("中心 61x61 地形分布:");
+            for (k, v) in &counts { println!("  {}: {}", k, v); }
+            println!("矿点: {} / {}", ores, 61*61);
+            for x in -40..=40 {
+                for z in -40..=40 {
+                    hs.push(far_shore::iso::debug_height(x, z));
+                }
+            }
+            hs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            if !hs.is_empty() {
+                println!("高度分位: min={:.3} p10={:.3} p25={:.3} p50={:.3} p75={:.3} p90={:.3} max={:.3}",
+                    hs[0], hs[hs.len()/10], hs[hs.len()/4], hs[hs.len()/2],
+                    hs[hs.len()*3/4], hs[hs.len()*9/10], hs[hs.len()-1]);
+            }
+        },
         Some("genaudio") => {
             let p = far_shore::audio::music_path();
             if let Some(parent) = p.parent() { let _ = std::fs::create_dir_all(parent); }

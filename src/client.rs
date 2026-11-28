@@ -1,52 +1,97 @@
 /* ============================================================
- * FAR SHORE / 桌面客户端（纯 Rust + Win32 GDI）
- * 真正的窗口，鼠标点击，实时显示引擎状态，推进天数。
+ * FAR SHORE / 2.5D 等距沙盒客户端（纯 Rust + Win32 GDI，零外部 crate）
+ *
+ * 按设计文档 v5.2：可无限平移的程序化世界、2.5D 等距视角、
+ * Q/E 切层、滚轮缩放、自由建造，底层接确定性引擎 World。
  * ============================================================ */
 use crate::win32::*;
 use core::ffi::c_void;
+use std::collections::BTreeMap;
 use crate::world::{World, Command};
-use crate::types::{EntityId, ItemId};
-use crate::farm::CropKind;
+use crate::iso::{self, Camera, Terrain, Zone};
 
-const WIN_W: i32 = 1100;
-const WIN_H: i32 = 720;
-const TOP_H: i32 = 76;
-const TAB_H: i32 = 44;
-const BTN_H: i32 = 40;
+const WIN_W: i32 = 1200;
+const WIN_H: i32 = 620;
 const TIMER_ID: usize = 1;
+const VIEW_TOP: i32 = 56;              // 世界视口顶部（状态栏下方）
+const TRAY_H: i32 = 92;                // 底部建造托盘高度
+const VIEW_H: i32 = WIN_H - VIEW_TOP - TRAY_H;
+const CX: i32 = WIN_W / 2;
+const CY: i32 = VIEW_TOP + VIEW_H / 2;
 
-const BG: COLORREF = 0x14_1A_1C;
-const PANEL: COLORREF = 0x1C_25_28;
-const PANEL2: COLORREF = 0x24_30_33;
-const LINE: COLORREF = 0x3A_4E_52;
-const TEXT: COLORREF = 0xD6_E4_DF;
-const DIM: COLORREF = 0x7C_91_8D;
-const ACCENT: COLORREF = 0x52_D1_A8;
-const AMBER: COLORREF = 0xE8_B44C;
-const RED: COLORREF = 0xE0_5C5C;
+// 主题色（工业终端：近黑底 + 荧光绿）
+const BG: COLORREF      = 0x14_1A_1C;
+const PANEL: COLORREF   = 0x1C_25_28;
+const PANEL2: COLORREF  = 0x24_30_33;
+const LINE: COLORREF    = 0x3A_4E_52;
+const TEXT: COLORREF    = 0xD6_E4_DF;
+const DIM: COLORREF     = 0x7C_91_8D;
+const ACCENT: COLORREF  = 0x52_D1_A8;
+const AMBER: COLORREF   = 0xE8_B44C;
+const RED: COLORREF     = 0xE0_5C5C;
+const SKY: COLORREF     = 0x0E_1418;
 
-#[derive(Clone, Copy, PartialEq)]
-enum Tab { Overview, Farm, Ranch, Industry, Bio, Inventory, Log }
-const TABS: [Tab; 7] = [Tab::Overview, Tab::Farm, Tab::Ranch, Tab::Industry, Tab::Bio, Tab::Inventory, Tab::Log];
+// ---- 建筑定义 ---------------------------------------------------------------
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BuildKind { Farm, Ranch, Solar, Battery, Pump, Smelter, Greenhouse, Warehouse, Beacon }
 
-#[derive(Clone)]
-struct Button { x: i32, y: i32, w: i32, h: i32, label: String, id: u32 }
+impl BuildKind {
+    fn all() -> [BuildKind; 9] {
+        [BuildKind::Farm, BuildKind::Ranch, BuildKind::Solar, BuildKind::Battery,
+         BuildKind::Pump, BuildKind::Smelter, BuildKind::Greenhouse,
+         BuildKind::Warehouse, BuildKind::Beacon]
+    }
+    fn label(self) -> &'static str {
+        match self {
+            BuildKind::Farm => "农田", BuildKind::Ranch => "畜栏",
+            BuildKind::Solar => "太阳能", BuildKind::Battery => "电池",
+            BuildKind::Pump => "水泵", BuildKind::Smelter => "冶炼炉",
+            BuildKind::Greenhouse => "温室", BuildKind::Warehouse => "仓库",
+            BuildKind::Beacon => "信标",
+        }
+    }
+    fn color(self) -> COLORREF {
+        match self {
+            BuildKind::Farm => 0x4A_8C_3A, BuildKind::Ranch => 0x8A_6A_3A,
+            BuildKind::Solar => 0x2A_5A_8C, BuildKind::Battery => 0x8C_7A_2A,
+            BuildKind::Pump => 0x2A_7A_8C, BuildKind::Smelter => 0x9C_4A_3A,
+            BuildKind::Greenhouse => 0x4A_9C_7A, BuildKind::Warehouse => 0x6A_6A_72,
+            BuildKind::Beacon => 0xC0_A0_40,
+        }
+    }
+    fn height(self) -> i32 {
+        match self {
+            BuildKind::Farm | BuildKind::Ranch => 1,
+            BuildKind::Solar => 1, BuildKind::Battery => 2,
+            BuildKind::Pump => 1, BuildKind::Smelter => 3,
+            BuildKind::Greenhouse => 2, BuildKind::Warehouse => 2,
+            BuildKind::Beacon => 6,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct CellKey(i32, i16, i32); // x, y(layer), z
+
+struct Building { kind: BuildKind, rot: u8 }
 
 struct App {
     world: World,
-    tab: Tab,
-    buttons: Vec<Button>,
-    log: Vec<String>,
+    cam: Camera,
+    buildings: BTreeMap<CellKey, Building>,
+    selected_build: Option<BuildKind>,
+    hover: Option<(i32, i32)>,      // 当前鼠标悬停格
+    selected_cell: Option<CellKey>, // 点选的格
+    dragging: bool,
+    last_mouse: (i32, i32),
     paused: bool,
     tick: u32,
     music_on: bool,
-    icons: [HGDIOBJ; 7],   // 7 个功能页图标位图（AI 生成，启动时加载）
+    day_phase: f32,                 // 0..1 一天内的时间（昼夜）
+    log: Vec<String>,
 }
 
-const ICON_NAMES: [&str; 7] = ["overview", "farm", "ranch", "industry", "bio", "inventory", "log"];
-
-// 不用 thread_local!：自制 CRT 桩无 TLS 目录，thread_local 初始化会崩溃。
-// 用 static mut + 消息循环前初始化，单线程 GUI 安全。
+// 不用 thread_local!：自制 CRT 桩无 TLS 目录。static mut + 单线程 GUI 安全。
 static mut APP: Option<App> = None;
 
 macro_rules! app_with {
@@ -58,401 +103,415 @@ macro_rules! app_with {
     }};
 }
 
-// 启动时从 assets/icons/<name>.bmp 加载 7 个图标；缺失则留空指针（绘制时跳过）。
-unsafe fn load_icons() -> [HGDIOBJ; 7] {
-    let mut out: [HGDIOBJ; 7] = [core::ptr::null_mut(); 7];
-    for (i, name) in ICON_NAMES.iter().enumerate() {
-        let p = format!("assets/icons/{}.bmp", name);
-        let w = utf16(&p);
-        let h = LoadImageW(core::ptr::null_mut(), w.as_ptr(), IMAGE_BITMAP, 28, 28, LR_LOADFROMFILE);
-        out[i] = h;
-    }
-    out
-}
-
 impl App {
     fn new() -> Self {
         let mut world = World::new(crate::world::DEFAULT_SEED);
         world.execute(Command::FillFarmTank { liters: 80.0 }).ok();
-        let icons = unsafe { load_icons() };
-        let mut app = App {
-            world, tab: Tab::Overview, buttons: Vec::new(),
+        App {
+            world, cam: Camera::new(), buildings: BTreeMap::new(),
+            selected_build: None, hover: None, selected_cell: None,
+            dragging: false, last_mouse: (0, 0), paused: false, tick: 0,
+            music_on: false, day_phase: 0.25,
             log: vec![
-                "系统启动 / FAR SHORE v5.2".into(),
-                "确定性引擎已装载，06:00 结算链就绪。".into(),
-                "点击【推进一天】开始模拟；空格键同效。".into(),
+                "系统启动 / FAR SHORE v5.2 · 2.5D 等距沙盒".into(),
+                "WASD 平移 · 滚轮缩放 · Q/E 切层 · 底部选建筑后点击放置".into(),
+                "空格推进一天（引擎 06:00 结算链）。右键删除建筑。".into(),
             ],
-            paused: false, tick: 0, music_on: false, icons,
-        };
-        app.rebuild_buttons();
-        app
+        }
     }
 
-    fn rebuild_buttons(&mut self) {
-        self.buttons.clear();
-        self.buttons.push(Button { x: WIN_W - 300, y: 20, w: 130, h: BTN_H, label: "推进一天".into(), id: 1 });
-        self.buttons.push(Button { x: WIN_W - 160, y: 20, w: 140, h: BTN_H, label: "暂停/继续".into(), id: 2 });
-        let names = ["总览", "农业", "畜牧", "工业", "生物", "库存", "日志"];
-        let tw = 118;
-        for (i, n) in names.iter().enumerate() {
-            self.buttons.push(Button { x: 24 + (i as i32) * tw, y: TOP_H + 4,
-                w: tw - 6, h: TAB_H - 10, label: n.to_string(), id: 100 + i as u32 });
-        }
-        match self.tab {
-            Tab::Farm => {
-                self.buttons.push(Button { x: 40, y: 150, w: 150, h: 36, label: "播种(豆)".into(), id: 200 });
-                self.buttons.push(Button { x: 200, y: 150, w: 150, h: 36, label: "浇水 20L".into(), id: 201 });
-                self.buttons.push(Button { x: 360, y: 150, w: 150, h: 36, label: "收获".into(), id: 202 });
-            },
-            Tab::Ranch => {
-                self.buttons.push(Button { x: 40, y: 150, w: 150, h: 36, label: "饲喂".into(), id: 210 });
-                self.buttons.push(Button { x: 200, y: 150, w: 150, h: 36, label: "清理".into(), id: 211 });
-                self.buttons.push(Button { x: 360, y: 150, w: 150, h: 36, label: "饮水".into(), id: 212 });
-            },
-            Tab::Industry => {
-                self.buttons.push(Button { x: 40, y: 150, w: 170, h: 36, label: "补电 +50kWh".into(), id: 220 });
-                self.buttons.push(Button { x: 220, y: 150, w: 170, h: 36, label: "补水 +100L".into(), id: 221 });
-            },
-            Tab::Bio => {
-                self.buttons.push(Button { x: 40, y: 150, w: 170, h: 36, label: "记录发酵窗口".into(), id: 230 });
-            },
-            _ => {}
-        }
-        self.buttons.push(Button { x: 24, y: WIN_H - 54, w: 130, h: 34,
-            label: if self.music_on { "音乐: 开" } else { "音乐: 关" }.into(), id: 300 });
-    }
-
-    fn hit(&self, x: i32, y: i32) -> Option<u32> {
-        self.buttons.iter().find(|b| x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h).map(|b| b.id)
-    }
     fn push_log(&mut self, s: String) {
-        self.log.push(format!("D{:03} {}", self.world.day, s));
+        self.log.push(s);
         if self.log.len() > 40 { self.log.remove(0); }
     }
 
-    fn action(&mut self, id: u32) {
-        match id {
-            1 => { self.world.advance_day(); self.push_log("06:00 结算完成 — 生物/电/水/农业/畜牧/能源".into()); },
-            2 => { self.paused = !self.paused; },
-            100..=106 => { self.tab = TABS[(id - 100) as usize]; self.rebuild_buttons(); return; },
-            200 => {
-                let r = self.world.execute(Command::Plant { plot: EntityId::new(1), kind: CropKind::Bean });
-                self.push_log(match r { Ok(_) => "播种: 速生豆 → 地块1".into(), Err(e) => format!("播种失败: {}", e) });
-            },
-            201 => {
-                self.world.execute(Command::FillFarmTank { liters: 40.0 }).ok();
-                let r = self.world.execute(Command::WaterPlot { plot: EntityId::new(1), liters: 20.0 });
-                self.push_log(match r { Ok(_) => "浇水: 地块1 +20L".into(), Err(e) => format!("浇水失败: {}", e) });
-            },
-            202 => {
-                let r = self.world.execute(Command::Harvest { plot: EntityId::new(1) });
-                self.push_log(match r {
-                    Ok(eff) => format!("收获: 生物量 +{:.1} kg ({})", eff.mass_delta_kg, eff.tags.join(",")),
-                    Err(e) => format!("收获失败: {}", e),
-                });
-            },
-            210 => {
-                let r = self.world.execute(Command::FeedPen { pen: EntityId::new(1), kg: 5.0, fortified: false });
-                self.push_log(match r { Ok(_) => "饲喂: 畜栏1 +5kg".into(), Err(e) => format!("饲喂失败: {}", e) });
-            },
-            211 => {
-                let r = self.world.execute(Command::CleanPen { pen: EntityId::new(1) });
-                self.push_log(match r { Ok(_) => "清理: 畜栏1".into(), Err(e) => format!("清理失败: {}", e) });
-            },
-            212 => {
-                let r = self.world.execute(Command::WaterPen { pen: EntityId::new(1), liters: 20.0 });
-                self.push_log(match r { Ok(_) => "饮水: 畜栏1 +20L".into(), Err(e) => format!("饮水失败: {}", e) });
-            },
-            220 => { self.world.power.stored_kwh += 50.0; self.push_log("电网 +50 kWh".into()); },
-            221 => { self.world.water.refill(100.0); self.push_log("水网 +100 L".into()); },
-            230 => { self.push_log("发酵窗口: 8h/天（72 kWh 锚点 D8）".into()); },
-            300 => {
-                self.music_on = !self.music_on;
-                if self.music_on {
-                    let path = crate::audio::music_path();
-                    if path.exists() {
-                        unsafe { crate::audio::play_loop(&path); }
-                        self.push_log("音乐: 开始播放".into());
-                    } else {
-                        self.push_log("音乐: 未找到素材 (assets/audio/bgm.mp3 或 bgm.wav)".into());
-                    }
-                } else {
-                    unsafe { crate::audio::stop(); }
-                    self.push_log("音乐: 停止".into());
-                }
-                self.rebuild_buttons(); return;
-            },
-            _ => {}
+    fn tray_hit(&self, mx: i32, my: i32) -> Option<BuildKind> {
+        if my < WIN_H - TRAY_H { return None; }
+        let kinds = BuildKind::all();
+        let bw = 108;
+        let start = 180;
+        for (i, k) in kinds.iter().enumerate() {
+            let x = start + i as i32 * bw;
+            if mx >= x && mx < x + bw - 6 && my >= WIN_H - TRAY_H + 8 && my <= WIN_H - 12 {
+                return Some(*k);
+            }
         }
-        self.rebuild_buttons();
+        None
+    }
+
+    fn on_left_down(&mut self, mx: i32, my: i32) {
+        // 底部托盘：选建筑
+        if let Some(k) = self.tray_hit(mx, my) {
+            self.selected_build = if self.selected_build == Some(k) { None } else { Some(k) };
+            return;
+        }
+        // 左下音乐开关
+        if mx < 160 && my > WIN_H - TRAY_H - 10 { self.toggle_music(); return; }
+        // 世界区域：放置或选中
+        if my >= VIEW_TOP && my < WIN_H - TRAY_H {
+            let (gx, gz) = iso::unproject(mx, my, self.cam.layer, &self.cam, CX, CY);
+            let key = CellKey(gx, self.cam.layer, gz);
+            if let Some(kind) = self.selected_build {
+                self.buildings.insert(key, Building { kind, rot: 0 });
+                self.push_log(format!("建造 {} @ ({}, y{}, {})", kind.label(), gx, self.cam.layer, gz));
+            } else {
+                self.selected_cell = Some(key);
+            }
+        }
+    }
+
+    fn on_right_down(&mut self, mx: i32, my: i32) {
+        if my >= VIEW_TOP && my < WIN_H - TRAY_H {
+            let (gx, gz) = iso::unproject(mx, my, self.cam.layer, &self.cam, CX, CY);
+            let key = CellKey(gx, self.cam.layer, gz);
+            if self.buildings.remove(&key).is_some() {
+                self.push_log(format!("拆除 @ ({}, y{}, {})", gx, self.cam.layer, gz));
+            }
+        }
+    }
+
+    fn advance_day(&mut self) {
+        let eff = self.world.advance_day();
+        self.day_phase = 0.25;
+        self.push_log(format!("DAY {} 结算：能量 {:+.1} kWh，质量 {:+.1} kg，守恒错误 {}",
+            self.world.day, eff.energy_delta_kwh, eff.mass_delta_kg, self.world.conservation_errors.len()));
+    }
+
+    fn toggle_music(&mut self) {
+        self.music_on = !self.music_on;
+        if self.music_on {
+            let p = crate::audio::music_path();
+            if p.exists() {
+                unsafe { crate::audio::play_loop(&p); }
+                self.push_log("音乐: 开始播放 (AI BGM)".into());
+            } else { self.push_log("音乐: 未找到素材".into()); self.music_on = false; }
+        } else {
+            unsafe { crate::audio::stop(); }
+            self.push_log("音乐: 停止".into());
+        }
+    }
+
+    fn update_input(&mut self) {
+        unsafe {
+            let pan = 0.35 / self.cam.zoom;
+            // WASD / 方向键平移（屏幕方向映射到等距世界轴）
+            if GetAsyncKeyState(0x57) < 0 || GetAsyncKeyState(0x26) < 0 { // W / Up
+                self.cam.cx -= pan; self.cam.cz -= pan;
+            }
+            if GetAsyncKeyState(0x53) < 0 || GetAsyncKeyState(0x28) < 0 { // S / Down
+                self.cam.cx += pan; self.cam.cz += pan;
+            }
+            if GetAsyncKeyState(0x41) < 0 || GetAsyncKeyState(0x25) < 0 { // A / Left
+                self.cam.cx -= pan; self.cam.cz += pan;
+            }
+            if GetAsyncKeyState(0x44) < 0 || GetAsyncKeyState(0x27) < 0 { // D / Right
+                self.cam.cx += pan; self.cam.cz -= pan;
+            }
+        }
     }
 }
 
-unsafe fn rect(hdc: HDC, x: i32, y: i32, w: i32, h: i32, color: COLORREF) {
-    let r = RECT { left: x, top: y, right: x + w, bottom: y + h };
-    let br = CreateSolidBrush(color); FillRect(hdc, &r, br); DeleteObject(br as HGDIOBJ);
+// ---- 绘制辅助 ---------------------------------------------------------------
+unsafe fn text(hdc: HDC, s: &str, x: i32, y: i32, color: COLORREF, bold: bool) {
+    let w = utf16(s);
+    let old = SetTextColor(hdc, color);
+    let mut rng: i32 = 0;
+    let _ = &mut rng;
+    TextOutW(hdc, x, y, w.as_ptr(), (w.len() - 1) as i32);
+    SetTextColor(hdc, old);
+    let _ = bold;
 }
+
+unsafe fn rect_fill(hdc: HDC, x: i32, y: i32, w: i32, h: i32, color: COLORREF) {
+    let r = RECT { left: x, top: y, right: x + w, bottom: y + h };
+    let b = CreateSolidBrush(color);
+    FillRect(hdc, &r, b as HGDIOBJ);
+    DeleteObject(b as HGDIOBJ);
+}
+
 unsafe fn frame(hdc: HDC, x: i32, y: i32, w: i32, h: i32, color: COLORREF) {
     let pen = CreatePen(0, 1, color);
-    let old_pen = SelectObject(hdc, pen as HGDIOBJ);
-    // Rectangle 会用当前画刷填充内部；选 NULL_BRUSH 避免覆盖已填的深色背景。
-    let null_brush = GetStockObject(NULL_BRUSH);
-    let old_brush = SelectObject(hdc, null_brush);
+    let old = SelectObject(hdc, pen as HGDIOBJ);
+    let oldb = SelectObject(hdc, GetStockObject(NULL_BRUSH));
     Rectangle(hdc, x, y, x + w, y + h);
-    SelectObject(hdc, old_brush);
-    SelectObject(hdc, old_pen);
+    SelectObject(hdc, oldb);
+    SelectObject(hdc, old);
     DeleteObject(pen as HGDIOBJ);
 }
-unsafe fn mkfont(bold: bool, size: i32) -> HFONT {
-    CreateFontW(size, 0, 0, 0, if bold { FW_BOLD } else { FW_NORMAL }, 0, 0, 0,
-        DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH,
-        utf16("Microsoft YaHei").as_ptr())
-}
-unsafe fn text(hdc: HDC, s: &str, x: i32, y: i32, color: COLORREF, bold: bool) {
-    let f = mkfont(bold, if bold { 18 } else { 16 });
-    let oldf = SelectObject(hdc, f as HGDIOBJ);
-    SetTextColor(hdc, color); SetBkMode(hdc, 1);
-    let w = utf16(s); TextOutW(hdc, x, y, w.as_ptr(), (w.len() - 1) as i32);
-    SelectObject(hdc, oldf); DeleteObject(f as HGDIOBJ);
-}
-unsafe fn centered(hdc: HDC, s: &str, b: &Button, color: COLORREF) {
-    let f = mkfont(false, 16);
-    let oldf = SelectObject(hdc, f as HGDIOBJ);
-    SetTextColor(hdc, color); SetBkMode(hdc, 1);
-    let mut r = RECT { left: b.x, top: b.y, right: b.x + b.w, bottom: b.y + b.h };
-    let w = utf16(s); DrawTextW(hdc, w.as_ptr(), -1, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    SelectObject(hdc, oldf); DeleteObject(f as HGDIOBJ);
-}
-// 只画背景和边框，不画文字（供普通按钮和标签按钮共用）。
-unsafe fn draw_button_base(hdc: HDC, b: &Button, active: bool, hover: bool) {
-    let base = if active { ACCENT } else if hover { 0x2E_3E_42 } else { PANEL2 };
-    rect(hdc, b.x, b.y, b.w, b.h, base);
-    frame(hdc, b.x, b.y, b.w, b.h, if active { ACCENT } else { LINE });
-}
 
-unsafe fn draw_button(hdc: HDC, b: &Button, active: bool, hover: bool) {
-    draw_button_base(hdc, b, active, hover);
-    let tc = if active { BG } else if hover { TEXT } else { DIM };
-    centered(hdc, &b.label, b, tc);
-}
+// ---- 世界渲染 ---------------------------------------------------------------
 
-// 功能页按钮：左侧画 AI 图标，右侧文字只画一次（避免重影）。
-unsafe fn draw_tab_button(hdc: HDC, b: &Button, active: bool, hover: bool, icon: HGDIOBJ) {
-    draw_button_base(hdc, b, active, hover);
-    let tc = if active { BG } else if hover { TEXT } else { DIM };
-    if icon.is_null() {
-        // 无图标：文字居中画一次
-        centered(hdc, &b.label, b, tc);
-        return;
+/// 计算当前视野内需要绘制的格范围（根据投影反推，随缩放自适应）。
+fn visible_range(cam: &Camera) -> (i32, i32, i32, i32) {
+    // 屏幕四角反投影到当前层，取包围盒并留边距
+    let corners = [(0, VIEW_TOP), (WIN_W, VIEW_TOP), (0, VIEW_TOP + VIEW_H), (WIN_W, VIEW_TOP + VIEW_H)];
+    let mut minx = i32::MAX; let mut maxx = i32::MIN;
+    let mut minz = i32::MAX; let mut maxz = i32::MIN;
+    for (sx, sy) in corners {
+        let (gx, gz) = iso::unproject(sx, sy, cam.layer, cam, CX, CY);
+        minx = minx.min(gx); maxx = maxx.max(gx);
+        minz = minz.min(gz); maxz = maxz.max(gz);
     }
-    let memdc = CreateCompatibleDC(hdc);
-    let old = SelectObject(memdc, icon);
-    BitBlt(hdc, b.x + 4, b.y + 3, 28, 28, memdc, 0, 0, SRCCOPY);
-    SelectObject(memdc, old);
-    DeleteDC(memdc);
-    // 图标占位后，文字在右侧剩余区域居中画一次
-    let mut shifted = b.clone();
-    shifted.x += 32; shifted.w -= 34;
-    centered(hdc, &shifted.label, &shifted, tc);
-}
-unsafe fn card(hdc: HDC, x: i32, y: i32, w: i32, h: i32, title: &str) {
-    rect(hdc, x, y, w, h, PANEL); frame(hdc, x, y, w, h, LINE);
-    rect(hdc, x, y, 4, h, ACCENT); text(hdc, title, x + 18, y + 12, ACCENT, true);
-}
-fn kv(hdc: HDC, x: i32, y: i32, key: &str, val: &str, color: COLORREF) {
-    unsafe { text(hdc, key, x, y, DIM, false); text(hdc, val, x + 260, y, color, true); }
+    let pad = 3;
+    (minx - pad, maxx + pad, minz - pad, maxz + pad)
 }
 
-unsafe fn draw(hdc: HDC, app: &App, hover_id: Option<u32>) {
-    rect(hdc, 0, 0, WIN_W, WIN_H, BG);
-    rect(hdc, 0, 0, WIN_W, TOP_H, PANEL);
-    text(hdc, "远 岸 / FAR SHORE", 24, 18, ACCENT, true);
-    text(hdc, "设计文档 v5.2  ·  Rust 确定性引擎", 24, 46, DIM, false);
-    text(hdc, &format!("DAY {:03}", app.world.day), WIN_W - 460, 26, AMBER, true);
-    text(hdc, if app.paused { "已暂停" } else { "运行中" }, WIN_W - 460, 50, DIM, false);
+unsafe fn draw_world(hdc: HDC, app: &App) {
+    // 天空/背景
+    rect_fill(hdc, 0, VIEW_TOP, WIN_W, VIEW_H, SKY);
 
-    for b in &app.buttons {
-        let active = match b.id { 100..=106 => TABS[(b.id - 100) as usize] == app.tab, 300 => app.music_on, _ => false };
-        if (100..=106).contains(&b.id) {
-            draw_tab_button(hdc, b, active, hover_id == Some(b.id), app.icons[(b.id - 100) as usize]);
-        } else {
-            draw_button(hdc, b, active, hover_id == Some(b.id));
+    let (minx, maxx, minz, maxz) = visible_range(&app.cam);
+    let layer = app.cam.layer;
+
+    // 按等距深度排序：x+z 从小到大（远 → 近）。逐对角线绘制保证正确遮挡。
+    let dmin = minx + minz;
+    let dmax = maxx + maxz;
+    for d in dmin..=dmax {
+        for gx in minx..=maxx {
+            let gz = d - gx;
+            if gz < minz || gz > maxz { continue; }
+            let info = iso::tile_at(gx, gz);
+            let gh = info.height as i16;
+            // 只画地表层附近的地形（当前层 ± 1），实现分层视觉
+            if gh < layer - 1 || gh > layer + 2 { continue; }
+
+            let mut col = info.terrain.color();
+            // 矿脉高亮
+            if info.ore_grade > 0 { col = 0x7A_6A_4A; }
+            // 昼夜调光（白天足够亮，夜晚保留可见度）
+            let light = 0.82 + 0.18 * (app.day_phase * core::f32::consts::TAU).sin().max(0.0);
+            let thickness = ((gh - layer + 2).max(0) * 8) as i32;
+            iso::draw_tile(hdc, gx, gz, layer, &app.cam, CX, CY, shade_c(col, light), thickness, false);
+
+            // 矿点标记（小菱形）
+            if info.ore_grade > 0 && gh == layer {
+                let (px, py) = iso::project(gx, gz, layer, &app.cam, CX, CY);
+                let r = 3 + info.ore_grade as i32 / 2;
+                let pts = [POINT{x:px,y:py-r}, POINT{x:px+r,y:py}, POINT{x:px,y:py+r}, POINT{x:px-r,y:py}];
+                let b = CreateSolidBrush(AMBER);
+                let old = SelectObject(hdc, b as HGDIOBJ);
+                Polygon(hdc, pts.as_ptr(), 4);
+                SelectObject(hdc, old);
+                DeleteObject(b as HGDIOBJ);
+            }
+
+            // 该格建筑
+            if let Some(b) = app.buildings.get(&CellKey(gx, layer, gz)) {
+                iso::draw_cube(hdc, gx, gz, layer, b.kind.height(), &app.cam, CX, CY,
+                               b.kind.color(), app.selected_cell == Some(CellKey(gx, layer, gz)));
+            }
         }
     }
-    rect(hdc, 0, TOP_H + TAB_H, WIN_W, 2, LINE);
-    let cy = TOP_H + TAB_H + 24;
-    match app.tab {
-        Tab::Overview => draw_overview(hdc, app, cy),
-        Tab::Farm => draw_farm(hdc, app, cy),
-        Tab::Ranch => draw_ranch(hdc, app, cy),
-        Tab::Industry => draw_industry(hdc, app, cy),
-        Tab::Bio => draw_bio(hdc, app, cy),
-        Tab::Inventory => draw_inventory(hdc, app, cy),
-        Tab::Log => draw_log(hdc, app, cy),
-    }
-    rect(hdc, 0, WIN_H - 24, WIN_W, 24, PANEL);
-    text(hdc, "FAR SHORE // 确定性模拟 · 06:00 固定结算 · 守恒校验", 24, WIN_H - 22, DIM, false);
-}
 
-unsafe fn draw_overview(hdc: HDC, app: &App, y: i32) {
-    card(hdc, 40, y, 500, 300, "核心状态 / CORE STATUS");
-    let mut yy = y + 56;
-    kv(hdc, 64, yy, "游戏日", &format!("D{}", app.world.day), AMBER); yy += 36;
-    kv(hdc, 64, yy, "电网储能", &format!("{:.2} kWh", app.world.power.stored_kwh), ACCENT); yy += 36;
-    kv(hdc, 64, yy, "水网存量", &format!("{:.0} L", app.world.water.total_l()),
-        if app.world.water.total_l() > 0.0 { ACCENT } else { RED }); yy += 36;
-    kv(hdc, 64, yy, "农场水罐", &format!("{:.0} L", app.world.farm.water_tank), ACCENT); yy += 36;
-    kv(hdc, 64, yy, "限电告警", if app.world.power.brownout { "是" } else { "否" },
-        if app.world.power.brownout { RED } else { ACCENT }); yy += 36;
-    let manure_max = app.world.ranch.pens.iter().map(|p| p.manure).fold(0.0f32, f32::max);
-    kv(hdc, 64, yy, "粪肥峰值", &format!("{:.1} kg", manure_max), if manure_max > 45.0 { RED } else { ACCENT });
+    // 悬停格高亮
+    if let Some((gx, gz)) = app.hover {
+        let (px, py) = iso::project(gx, gz, layer, &app.cam, CX, CY);
+        let hw = ((iso::TW as f64 / 2.0) * app.cam.zoom) as i32;
+        let hh = ((iso::TH as f64 / 2.0) * app.cam.zoom) as i32;
+        let pen = CreatePen(0, 2, if app.selected_build.is_some() { ACCENT } else { TEXT });
+        let old = SelectObject(hdc, pen as HGDIOBJ);
+        MoveToEx(hdc, px, py - hh, core::ptr::null_mut());
+        LineTo(hdc, px + hw, py); LineTo(hdc, px, py + hh);
+        LineTo(hdc, px - hw, py); LineTo(hdc, px, py - hh);
+        SelectObject(hdc, old); DeleteObject(pen as HGDIOBJ);
 
-    card(hdc, 560, y, 500, 300, "系统就绪度 / SYSTEMS");
-    let mut yy = y + 56;
-    for name in ["物品/库存系统", "确定性 RNG", "农业系统", "畜牧系统", "电力/水网", "生物发酵",
-        "冶金/化工/电子", "06:00 结算链"] {
-        text(hdc, name, 584, yy, TEXT, false);
-        text(hdc, "[OK]", 940, yy, ACCENT, true); yy += 30;
-    }
-    card(hdc, 40, y + 320, 1020, 210, "操作指引 / QUICK START");
-    let lines = [
-        "1. 点击顶部【推进一天】按 06:00 固定顺序结算全部系统（空格键同效）。",
-        "2. 切到【农业】标签播种、浇水、收获；【畜牧】标签饲喂、清理、饮水。",
-        "3. 【工业】标签补充电力和水，观察限电告警变化。",
-        "4. 【日志】标签查看每一步操作与结算结果。",
-        "5. 左下角可开启 AI 生成的背景音乐（assets/audio/bgm.mp3）。",
-    ];
-    for (i, l) in lines.iter().enumerate() { text(hdc, l, 64, y + 372 + (i as i32) * 30, TEXT, false); }
-}
-
-unsafe fn draw_farm(hdc: HDC, app: &App, y: i32) {
-    card(hdc, 40, y + 70, 1020, 380, "农业 / AGRICULTURE");
-    let farm = &app.world.farm;
-    text(hdc, &format!("水罐: {:.0} L    地块数: {}    种子:{}", farm.water_tank, farm.plots.len(), farm.seeds.len()),
-        64, y + 120, ACCENT, true);
-    let mut yy = y + 165;
-    for (col, label) in ["地块", "作物", "阶段", "湿度", "肥力", "健康"].iter().enumerate() {
-        text(hdc, label, 64 + (col as i32) * 160, yy, AMBER, true);
-    }
-    yy += 30;
-    for p in &farm.plots {
-        let crop = p.crop.as_ref().map(|c| format!("{:?}", c.kind)).unwrap_or_else(|| "—".into());
-        let stage = p.crop.as_ref().map(|c| format!("{:?}", c.stage)).unwrap_or_else(|| "空".into());
-        let vals = [format!("P{}", p.id.0), crop, stage, format!("{:.0}", p.moisture),
-            format!("{:.0}", p.fertility), format!("{:.0}", p.crop.as_ref().map(|c| c.health).unwrap_or(0.0))];
-        for (col, v) in vals.iter().enumerate() { text(hdc, v, 64 + (col as i32) * 160, yy, TEXT, false); }
-        yy += 28;
-    }
-}
-
-unsafe fn draw_ranch(hdc: HDC, app: &App, y: i32) {
-    card(hdc, 40, y + 70, 1020, 380, "畜牧 / LIVESTOCK");
-    let ranch = &app.world.ranch;
-    text(hdc, &format!("饲料库存: {:.1} kg", ranch.feed_stock), 64, y + 120, ACCENT, true);
-    let mut yy = y + 165;
-    for (col, label) in ["畜栏", "动物", "数量", "饲料", "饮水", "粪肥"].iter().enumerate() {
-        text(hdc, label, 64 + (col as i32) * 160, yy, AMBER, true);
-    }
-    yy += 30;
-    for p in &ranch.pens {
-        let vals = [format!("P{}", p.id.0), format!("{:?}", p.kind), format!("{}", p.count),
-            format!("{:.1}", p.feed), format!("{:.0}", p.water), format!("{:.1}", p.manure)];
-        for (col, v) in vals.iter().enumerate() {
-            let c = if col == 5 && p.manure > 45.0 { RED } else { TEXT };
-            text(hdc, v, 64 + (col as i32) * 160, yy, c, false);
+        // 悬停预览建筑（半透明用亮线框代替）
+        if let Some(k) = app.selected_build {
+            iso::draw_cube(hdc, gx, gz, layer, k.height(), &app.cam, CX, CY, k.color(), true);
         }
-        yy += 28;
     }
 }
 
-unsafe fn draw_industry(hdc: HDC, app: &App, y: i32) {
-    card(hdc, 40, y + 70, 1020, 380, "工业 / INDUSTRY & UTILITIES");
-    let mut yy = y + 125;
-    kv(hdc, 64, yy, "电网储能", &format!("{:.2} kWh", app.world.power.stored_kwh), ACCENT); yy += 38;
-    kv(hdc, 64, yy, "水网存量", &format!("{:.0} L", app.world.water.total_l()), ACCENT); yy += 38;
-    kv(hdc, 64, yy, "限电状态", if app.world.power.brownout { "告警" } else { "正常" },
-        if app.world.power.brownout { RED } else { ACCENT }); yy += 38;
-    kv(hdc, 64, yy, "发电机数", &format!("{}", app.world.power.generators.len()), ACCENT); yy += 38;
-    kv(hdc, 64, yy, "用水设备", &format!("{}", app.world.water.demand_lpd), ACCENT); yy += 38;
-    kv(hdc, 64, yy, "沼气就绪", if app.world.biogas.ready { "是" } else { "否" }, ACCENT);
-    text(hdc, "工业链：冶金 → 化工 → 电子（数值锚定 D7/D10/D11/D13）", 64, y + 380, DIM, false);
+unsafe fn shade_c(c: COLORREF, f: f32) -> COLORREF {
+    let r = (((c & 0xFF) as f32) * f).clamp(0.0, 255.0) as u32;
+    let g = ((((c >> 8) & 0xFF) as f32) * f).clamp(0.0, 255.0) as u32;
+    let b = ((((c >> 16) & 0xFF) as f32) * f).clamp(0.0, 255.0) as u32;
+    r | (g << 8) | (b << 16)
 }
 
-unsafe fn draw_bio(hdc: HDC, app: &App, y: i32) {
-    card(hdc, 40, y + 70, 1020, 380, "生物 / BIO ENGINEERING");
-    let mut yy = y + 125;
-    kv(hdc, 64, yy, "发酵罐", &format!("{}", app.world.bio.reactors.len()), ACCENT); yy += 38;
-    kv(hdc, 64, yy, "菌株", &format!("{}", app.world.bio.strains.len()), ACCENT); yy += 38;
-    kv(hdc, 64, yy, "配方", &format!("{}", app.world.bio.recipes.len()), ACCENT); yy += 38;
-    kv(hdc, 64, yy, "日窗口", "8 小时（72 kWh 锚点 D8）", AMBER); yy += 38;
-    kv(hdc, 64, yy, "染菌基线", "10% / 批次", AMBER);
-    text(hdc, "生物链产出进入药物与饲料添加剂系统。", 64, y + 380, DIM, false);
-}
+// ---- HUD --------------------------------------------------------------------
 
-unsafe fn draw_inventory(hdc: HDC, app: &App, y: i32) {
-    card(hdc, 40, y + 70, 1020, 380, "库存 / INVENTORY");
-    let inv = &app.world.cargo;
-    text(hdc, &format!("携带舱 {:.1} / {:.0} kg", inv.total_kg(), inv.capacity_kg), 64, y + 125, ACCENT, true);
-    let mut yy = y + 165;
-    text(hdc, "物品", 64, yy, AMBER, true);
-    text(hdc, "质量 (kg)", 400, yy, AMBER, true);
-    text(hdc, "新鲜度", 700, yy, AMBER, true);
-    yy += 30;
-    for (id, stack) in inv.items.iter() {
-        text(hdc, id.as_str(), 64, yy, TEXT, false);
-        text(hdc, &format!("{:.2}", stack.mass_kg), 400, yy, ACCENT, false);
-        text(hdc, &format!("{:.0}", stack.state.freshness), 700, yy, DIM, false);
-        yy += 26;
-        if yy > y + 430 { break; }
+unsafe fn draw_hud(hdc: HDC, app: &App) {
+    // 顶部状态栏
+    rect_fill(hdc, 0, 0, WIN_W, VIEW_TOP, PANEL);
+    frame(hdc, 0, VIEW_TOP - 1, WIN_W, 1, LINE);
+    let p = &app.world.power;
+    let daytxt = format!("远岸 FAR SHORE   │   DAY {:03}   时刻 {:02}:00   │   电 {:.1}/{:.0} kWh   水 {:.0} L   │   层 y{}   缩放 {:.1}x   │   {}",
+        app.world.day, (app.day_phase * 24.0) as i32,
+        p.stored_kwh, p.batteries.iter().map(|b| b.capacity_kwh).sum::<f32>(),
+        app.world.water.tank_capacity_l, app.cam.layer, app.cam.zoom,
+        app.world.region.0);
+    text(hdc, &daytxt, 16, 18, ACCENT, true);
+    let hint = "WASD 移动  ·  滚轮缩放  ·  Q/E 切层  ·  空格推进一天  ·  底部选建筑后点击放置  ·  右键拆除";
+    text(hdc, hint, 16, 38, DIM, false);
+
+    // 选中格信息卡（右上）
+    if let Some(CellKey(gx, gy, gz)) = app.selected_cell {
+        let info = iso::tile_at(gx, gz);
+        let bx = WIN_W - 300; let by = VIEW_TOP + 14;
+        rect_fill(hdc, bx, by, 286, 132, PANEL2);
+        frame(hdc, bx, by, 286, 132, LINE);
+        text(hdc, "格信息 / CELL", bx + 12, by + 10, ACCENT, true);
+        let lines = [
+            format!("坐标  ({}, y{}, {})", gx, gy, gz),
+            format!("地形  {}", info.terrain.label()),
+            format!("资源带  {}", info.zone.label()),
+            format!("矿脉  {}", if info.ore_grade > 0 { format!("品位 {}", info.ore_grade) } else { "无".into() }),
+            format!("建筑  {}", app.buildings.get(&CellKey(gx, gy, gz))
+                .map(|b| b.kind.label().to_string()).unwrap_or_else(|| "空".into())),
+        ];
+        for (i, l) in lines.iter().enumerate() { text(hdc, l, bx + 12, by + 36 + i as i32 * 18, TEXT, false); }
     }
-    if inv.items.is_empty() { text(hdc, "（空 — 去农业标签收获物品）", 64, yy, DIM, false); }
+
+    // 小地图（右下，俯视）
+    draw_minimap(hdc, app);
+
+    // 最近日志（左下，音乐开关上方）
+    let logx = 12; let logy = WIN_H - TRAY_H - 118;
+    let recent: Vec<&String> = app.log.iter().rev().take(5).collect();
+    for (i, l) in recent.iter().enumerate() {
+        text(hdc, l, logx, logy + i as i32 * 18, if i == 0 { TEXT } else { DIM }, false);
+    }
+
+    // 底部建造托盘
+    let ty = WIN_H - TRAY_H;
+    rect_fill(hdc, 0, ty, WIN_W, TRAY_H, PANEL);
+    frame(hdc, 0, ty, WIN_W, 1, LINE);
+    text(hdc, "建造:", 16, ty + 34, ACCENT, true);
+    let kinds = BuildKind::all();
+    let bw = 108; let start = 180;
+    for (i, k) in kinds.iter().enumerate() {
+        let x = start + i as i32 * bw;
+        let sel = app.selected_build == Some(*k);
+        let bg = if sel { PANEL2 } else { BG };
+        rect_fill(hdc, x, ty + 8, bw - 6, TRAY_H - 16, bg);
+        frame(hdc, x, ty + 8, bw - 6, TRAY_H - 16, if sel { ACCENT } else { LINE });
+        // 颜色方块示意
+        rect_fill(hdc, x + 8, ty + 20, 20, 20, k.color());
+        text(hdc, k.label(), x + 34, ty + 24, if sel { ACCENT } else { TEXT }, sel);
+    }
+    // 音乐开关
+    let mlabel = if app.music_on { "音乐: 开" } else { "音乐: 关" };
+    rect_fill(hdc, 12, ty + 8, 130, TRAY_H - 16, if app.music_on { PANEL2 } else { BG });
+    frame(hdc, 12, ty + 8, 130, TRAY_H - 16, if app.music_on { ACCENT } else { LINE });
+    text(hdc, mlabel, 24, ty + 34, if app.music_on { ACCENT } else { DIM }, app.music_on);
 }
 
-unsafe fn draw_log(hdc: HDC, app: &App, y: i32) {
-    card(hdc, 40, y + 70, 1020, 380, "事件日志 / EVENT LOG");
-    let mut yy = y + 120;
-    for l in app.log.iter().rev().take(14) { text(hdc, l, 64, yy, TEXT, false); yy += 25; }
+unsafe fn draw_minimap(hdc: HDC, app: &App) {
+    let size = 176;
+    let mx = WIN_W - size - 12;
+    let my = VIEW_TOP + 156;
+    rect_fill(hdc, mx, my, size, size, BG);
+    frame(hdc, mx, my, size, size, LINE);
+    // 以相机为中心，1 像素 ≈ 3 格
+    let scale = 3.0;
+    for py in 0..size {
+        for px in 0..size {
+            let gx = (app.cam.cx + (px - size / 2) as f64 * scale) as i32;
+            let gz = (app.cam.cz + (py - size / 2) as f64 * scale) as i32;
+            let info = iso::tile_at(gx, gz);
+            let c = if info.ore_grade > 0 { AMBER } else { shade_c(info.terrain.color(), 0.9) };
+            SetPixel(hdc, mx + px, my + py, c);
+        }
+    }
+    // 中心十字 = 相机
+    let cxp = mx + size / 2; let cyp = my + size / 2;
+    let pen = CreatePen(0, 1, RED);
+    let old = SelectObject(hdc, pen as HGDIOBJ);
+    MoveToEx(hdc, cxp - 6, cyp, core::ptr::null_mut());
+    LineTo(hdc, cxp + 6, cyp);
+    MoveToEx(hdc, cxp, cyp - 6, core::ptr::null_mut());
+    LineTo(hdc, cxp, cyp + 6);
+    SelectObject(hdc, old); DeleteObject(pen as HGDIOBJ);
+    text(hdc, "小地图 · 俯视", mx + 6, my + 6, TEXT, false);
 }
 
-static mut HOVER: Option<u32> = None;
+unsafe fn draw(hdc: HDC, app: &App) {
+    rect_fill(hdc, 0, 0, WIN_W, WIN_H, BG);
+    draw_world(hdc, app);
+    draw_hud(hdc, app);
+}
+
+// ---- 消息循环 ---------------------------------------------------------------
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_PAINT => {
-            // 双缓冲：先画到内存 DC，再一次性 BitBlt 到屏幕，避免鼠标移动时闪烁。
             let mut ps: PAINTSTRUCT = core::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
             let memdc = CreateCompatibleDC(hdc);
             let hbm = CreateCompatibleBitmap(hdc, WIN_W, WIN_H);
             let oldbm = SelectObject(memdc, hbm);
-            let hov = HOVER;
-            app_with!(|a: &mut App| draw(memdc, a, hov));
+            app_with!(|a: &App| draw(memdc, a));
             BitBlt(hdc, 0, 0, WIN_W, WIN_H, memdc, 0, 0, SRCCOPY);
             SelectObject(memdc, oldbm);
             DeleteObject(hbm);
             DeleteDC(memdc);
             EndPaint(hwnd, &ps); 0
         },
+        WM_TIMER => {
+            app_with!(|a: &mut App| {
+                a.update_input();
+                a.tick += 1;
+                if !a.paused && a.tick % 120 == 0 { // 每 ~60s 推进一个昼夜刻
+                    a.day_phase = (a.day_phase + 1.0 / 96.0) % 1.0;
+                }
+            });
+            InvalidateRect(hwnd, core::ptr::null(), FALSE); 0
+        },
         WM_MOUSEMOVE => {
             let x = loword(lp); let y = hiword(lp);
-            let id = app_with!(|a: &mut App| a.hit(x, y));
-            HOVER = id;
+            app_with!(|a: &mut App| {
+                if a.dragging {
+                    let dx = x - a.last_mouse.0;
+                    let dy = y - a.last_mouse.1;
+                    let pan = 1.0 / a.cam.zoom;
+                    a.cam.cx -= ((dx - dy) as f64 * pan) / iso::TW as f64 * 2.0;
+                    a.cam.cz += ((dx + dy) as f64 * pan) / iso::TW as f64 * 2.0;
+                }
+                a.last_mouse = (x, y);
+                if y >= VIEW_TOP && y < WIN_H - TRAY_H {
+                    a.hover = Some(iso::unproject(x, y, a.cam.layer, &a.cam, CX, CY));
+                } else { a.hover = None; }
+            });
             InvalidateRect(hwnd, core::ptr::null(), FALSE); 0
         },
         WM_LBUTTONDOWN => {
             let x = loword(lp); let y = hiword(lp);
-            let id = app_with!(|a: &mut App| a.hit(x, y));
-            if let Some(id) = id {
-                app_with!(|a: &mut App| a.action(id));
-                InvalidateRect(hwnd, core::ptr::null(), FALSE);
-            } 0
+            // 世界区拖动平移（未按建筑时）
+            let placing = app_with!(|a: &App| a.selected_build.is_some());
+            if !placing && y >= VIEW_TOP && y < WIN_H - TRAY_H {
+                app_with!(|a: &mut App| { a.dragging = true; a.last_mouse = (x, y); });
+                SetCapture(hwnd);
+            }
+            app_with!(|a: &mut App| a.on_left_down(x, y));
+            InvalidateRect(hwnd, core::ptr::null(), FALSE); 0
+        },
+        WM_LBUTTONUP => {
+            app_with!(|a: &mut App| a.dragging = false);
+            ReleaseCapture(); 0
+        },
+        WM_RBUTTONDOWN => {
+            let x = loword(lp); let y = hiword(lp);
+            app_with!(|a: &mut App| a.on_right_down(x, y));
+            InvalidateRect(hwnd, core::ptr::null(), FALSE); 0
+        },
+        WM_MOUSEWHEEL => {
+            let delta = ((wp >> 16) as i16) as f64;
+            app_with!(|a: &mut App| {
+                a.cam.zoom = (a.cam.zoom + delta * 0.001).clamp(0.35, 3.0);
+            });
+            InvalidateRect(hwnd, core::ptr::null(), FALSE); 0
         },
         WM_KEYDOWN => {
-            if wp == 0x20 {
-                app_with!(|a: &mut App| a.action(1));
-                InvalidateRect(hwnd, core::ptr::null(), FALSE);
+            match wp as i32 {
+                0x20 => app_with!(|a: &mut App| a.advance_day()),          // Space
+                0x51 => app_with!(|a: &mut App| a.cam.layer = (a.cam.layer - 1).max(-3)), // Q
+                0x45 => app_with!(|a: &mut App| a.cam.layer = (a.cam.layer + 1).min(8)),  // E
+                0x1B => app_with!(|a: &mut App| a.selected_build = None),  // Esc
+                _ => {}
             }
-            0
+            InvalidateRect(hwnd, core::ptr::null(), FALSE); 0
         },
         WM_DESTROY => { unsafe { crate::audio::stop(); } PostQuitMessage(0); 0 },
         _ => DefWindowProcW(hwnd, msg, wp, lp),
@@ -461,11 +520,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM
 
 pub fn run() {
     unsafe {
-        // 在创建窗口前初始化 App，避开 TLS。
         APP = Some(App::new());
-
         let h_inst = get_module_handle();
-        let cls = utf16("FarShoreWindow");
+        let cls = utf16("FarShoreIsoWindow");
         let wc = WNDCLASSEXW {
             cb_size: core::mem::size_of::<WNDCLASSEXW>() as u32, style: 0,
             lpfn_wnd_proc: Some(wnd_proc), cb_cls_extra: 0, cb_wnd_extra: 0,
@@ -477,13 +534,13 @@ pub fn run() {
             h_icon_sm: core::ptr::null_mut(),
         };
         RegisterClassExW(&wc);
-        let title = utf16("远岸 FAR SHORE — Rust 游戏客户端");
+        let title = utf16("远岸 FAR SHORE — 2.5D 等距沙盒");
         let hwnd = CreateWindowExW(0, cls.as_ptr(), title.as_ptr(),
-            WS_OVERLAPPEDWINDOW | WS_VISIBLE, 80, 60, WIN_W, WIN_H + 38,
+            WS_OVERLAPPEDWINDOW | WS_VISIBLE, 40, 30, WIN_W, WIN_H + 38,
             core::ptr::null_mut(), core::ptr::null_mut(), h_inst, core::ptr::null_mut());
         if hwnd.is_null() { return; }
         ShowWindow(hwnd, SW_SHOW); UpdateWindow(hwnd);
-        SetTimer(hwnd, TIMER_ID, 500, core::ptr::null_mut());
+        SetTimer(hwnd, TIMER_ID, 32, core::ptr::null_mut()); // ~30 FPS
         let mut msg: MSG = core::mem::zeroed();
         while GetMessageW(&mut msg, core::ptr::null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg); DispatchMessageW(&msg);
@@ -493,4 +550,5 @@ pub fn run() {
 
 #[link(name = "kernel32")]
 extern "system" { fn GetModuleHandleA(lp: *const i8) -> HINSTANCE; }
+
 unsafe fn get_module_handle() -> HINSTANCE { GetModuleHandleA(core::ptr::null()) }

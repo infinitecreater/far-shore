@@ -25,4 +25,5 @@ pub mod world;
 pub mod sim;
 pub mod win32;
 pub mod audio;
+pub mod iso;
 pub mod client;
