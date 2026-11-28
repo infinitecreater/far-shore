@@ -223,27 +223,36 @@ unsafe fn centered(hdc: HDC, s: &str, b: &Button, color: COLORREF) {
     let w = utf16(s); DrawTextW(hdc, w.as_ptr(), -1, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     SelectObject(hdc, oldf); DeleteObject(f as HGDIOBJ);
 }
-unsafe fn draw_button(hdc: HDC, b: &Button, active: bool, hover: bool) {
+// 只画背景和边框，不画文字（供普通按钮和标签按钮共用）。
+unsafe fn draw_button_base(hdc: HDC, b: &Button, active: bool, hover: bool) {
     let base = if active { ACCENT } else if hover { 0x2E_3E_42 } else { PANEL2 };
     rect(hdc, b.x, b.y, b.w, b.h, base);
     frame(hdc, b.x, b.y, b.w, b.h, if active { ACCENT } else { LINE });
+}
+
+unsafe fn draw_button(hdc: HDC, b: &Button, active: bool, hover: bool) {
+    draw_button_base(hdc, b, active, hover);
     let tc = if active { BG } else if hover { TEXT } else { DIM };
     centered(hdc, &b.label, b, tc);
 }
 
-// 功能页按钮：左侧画 AI 图标，右侧放文字。
+// 功能页按钮：左侧画 AI 图标，右侧文字只画一次（避免重影）。
 unsafe fn draw_tab_button(hdc: HDC, b: &Button, active: bool, hover: bool, icon: HGDIOBJ) {
-    draw_button(hdc, b, active, hover);
-    if icon.is_null() { return; }
+    draw_button_base(hdc, b, active, hover);
+    let tc = if active { BG } else if hover { TEXT } else { DIM };
+    if icon.is_null() {
+        // 无图标：文字居中画一次
+        centered(hdc, &b.label, b, tc);
+        return;
+    }
     let memdc = CreateCompatibleDC(hdc);
     let old = SelectObject(memdc, icon);
-    BitBlt(hdc, b.x + 5, b.y + 3, 28, 28, memdc, 0, 0, SRCCOPY);
+    BitBlt(hdc, b.x + 4, b.y + 3, 28, 28, memdc, 0, 0, SRCCOPY);
     SelectObject(memdc, old);
     DeleteDC(memdc);
-    // 图标占位后把文字整体右移居中
-    let tc = if active { BG } else if hover { TEXT } else { DIM };
+    // 图标占位后，文字在右侧剩余区域居中画一次
     let mut shifted = b.clone();
-    shifted.x += 26; shifted.w -= 26;
+    shifted.x += 32; shifted.w -= 34;
     centered(hdc, &shifted.label, &shifted, tc);
 }
 unsafe fn card(hdc: HDC, x: i32, y: i32, w: i32, h: i32, title: &str) {
@@ -410,10 +419,18 @@ static mut HOVER: Option<u32> = None;
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_PAINT => {
+            // 双缓冲：先画到内存 DC，再一次性 BitBlt 到屏幕，避免鼠标移动时闪烁。
             let mut ps: PAINTSTRUCT = core::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
+            let memdc = CreateCompatibleDC(hdc);
+            let hbm = CreateCompatibleBitmap(hdc, WIN_W, WIN_H);
+            let oldbm = SelectObject(memdc, hbm);
             let hov = HOVER;
-            app_with!(|a: &mut App| draw(hdc, a, hov));
+            app_with!(|a: &mut App| draw(memdc, a, hov));
+            BitBlt(hdc, 0, 0, WIN_W, WIN_H, memdc, 0, 0, SRCCOPY);
+            SelectObject(memdc, oldbm);
+            DeleteObject(hbm);
+            DeleteDC(memdc);
             EndPaint(hwnd, &ps); 0
         },
         WM_MOUSEMOVE => {
