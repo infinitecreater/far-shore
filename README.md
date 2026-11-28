@@ -26,9 +26,22 @@ cargo run -- simulate --days 60 --csv out/sim60.csv --seed 12345
 - **鼠标交互**：播种、浇水、收获、饲喂、清理、补水补电、推进一天；空格键快速推进
 - **实时状态**：DAY 计数、电量、水量、粪肥峰值、限电告警均从引擎实时读取
 - **音乐**：左下角开关，读取 `assets/audio/bgm.wav`；无素材时用合成环境音兜底
-- **美术**：图标放 `assets/icons/<id>.png` 后自动替换字形回退
+- **美术**：7 个功能页标签已接入 **AI 生成的工业线稿图标**（荧光绿 on 近黑），见 `assets/icons/*.bmp`
 
 截图：`out/game-screenshot.bmp`（`python tools/screenshot.py` 可重截）。
+
+### AI 图标素材
+
+`assets/icons/raw/` 是 ImageGen 原始 PNG（512×512，带水印），`assets/icons/*.bmp` 是裁掉水印、缩放到 28×28 的 GDI 可用位图。重生成流程：
+
+```bash
+# 1. 用 ImageGen 按 assets/icons/raw 的 prompt 生成 PNG（工业线稿风格）
+# 2. 转 BMP（纯 Python 标准库，无需 PIL）
+python tools/png2bmp.py
+```
+
+7 个图标：overview(雷达) / farm(幼苗) / ranch(动物) / industry(齿轮工厂) / bio(烧瓶) / inventory(货箱) / log(终端)。
+启动时 `load_icons()` 用 `LoadImageW(..., 28, 28, LR_LOADFROMFILE)` 加载；BMP 必须是**标准底向上**格式（顶向下负高度不被 LoadImage 接受）。
 
 ## 架构（§22.4）
 

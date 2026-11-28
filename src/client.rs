@@ -29,6 +29,7 @@ const RED: COLORREF = 0xE0_5C5C;
 enum Tab { Overview, Farm, Ranch, Industry, Bio, Inventory, Log }
 const TABS: [Tab; 7] = [Tab::Overview, Tab::Farm, Tab::Ranch, Tab::Industry, Tab::Bio, Tab::Inventory, Tab::Log];
 
+#[derive(Clone)]
 struct Button { x: i32, y: i32, w: i32, h: i32, label: String, id: u32 }
 
 struct App {
@@ -39,7 +40,10 @@ struct App {
     paused: bool,
     tick: u32,
     music_on: bool,
+    icons: [HGDIOBJ; 7],   // 7 个功能页图标位图（AI 生成，启动时加载）
 }
+
+const ICON_NAMES: [&str; 7] = ["overview", "farm", "ranch", "industry", "bio", "inventory", "log"];
 
 // 不用 thread_local!：自制 CRT 桩无 TLS 目录，thread_local 初始化会崩溃。
 // 用 static mut + 消息循环前初始化，单线程 GUI 安全。
@@ -54,10 +58,23 @@ macro_rules! app_with {
     }};
 }
 
+// 启动时从 assets/icons/<name>.bmp 加载 7 个图标；缺失则留空指针（绘制时跳过）。
+unsafe fn load_icons() -> [HGDIOBJ; 7] {
+    let mut out: [HGDIOBJ; 7] = [core::ptr::null_mut(); 7];
+    for (i, name) in ICON_NAMES.iter().enumerate() {
+        let p = format!("assets/icons/{}.bmp", name);
+        let w = utf16(&p);
+        let h = LoadImageW(core::ptr::null_mut(), w.as_ptr(), IMAGE_BITMAP, 28, 28, LR_LOADFROMFILE);
+        out[i] = h;
+    }
+    out
+}
+
 impl App {
     fn new() -> Self {
         let mut world = World::new(crate::world::DEFAULT_SEED);
         world.execute(Command::FillFarmTank { liters: 80.0 }).ok();
+        let icons = unsafe { load_icons() };
         let mut app = App {
             world, tab: Tab::Overview, buttons: Vec::new(),
             log: vec![
@@ -65,7 +82,7 @@ impl App {
                 "确定性引擎已装载，06:00 结算链就绪。".into(),
                 "点击【推进一天】开始模拟；空格键同效。".into(),
             ],
-            paused: false, tick: 0, music_on: false,
+            paused: false, tick: 0, music_on: false, icons,
         };
         app.rebuild_buttons();
         app
@@ -213,6 +230,22 @@ unsafe fn draw_button(hdc: HDC, b: &Button, active: bool, hover: bool) {
     let tc = if active { BG } else if hover { TEXT } else { DIM };
     centered(hdc, &b.label, b, tc);
 }
+
+// 功能页按钮：左侧画 AI 图标，右侧放文字。
+unsafe fn draw_tab_button(hdc: HDC, b: &Button, active: bool, hover: bool, icon: HGDIOBJ) {
+    draw_button(hdc, b, active, hover);
+    if icon.is_null() { return; }
+    let memdc = CreateCompatibleDC(hdc);
+    let old = SelectObject(memdc, icon);
+    BitBlt(hdc, b.x + 5, b.y + 3, 28, 28, memdc, 0, 0, SRCCOPY);
+    SelectObject(memdc, old);
+    DeleteDC(memdc);
+    // 图标占位后把文字整体右移居中
+    let tc = if active { BG } else if hover { TEXT } else { DIM };
+    let mut shifted = b.clone();
+    shifted.x += 26; shifted.w -= 26;
+    centered(hdc, &shifted.label, &shifted, tc);
+}
 unsafe fn card(hdc: HDC, x: i32, y: i32, w: i32, h: i32, title: &str) {
     rect(hdc, x, y, w, h, PANEL); frame(hdc, x, y, w, h, LINE);
     rect(hdc, x, y, 4, h, ACCENT); text(hdc, title, x + 18, y + 12, ACCENT, true);
@@ -231,7 +264,11 @@ unsafe fn draw(hdc: HDC, app: &App, hover_id: Option<u32>) {
 
     for b in &app.buttons {
         let active = match b.id { 100..=106 => TABS[(b.id - 100) as usize] == app.tab, 300 => app.music_on, _ => false };
-        draw_button(hdc, b, active, hover_id == Some(b.id));
+        if (100..=106).contains(&b.id) {
+            draw_tab_button(hdc, b, active, hover_id == Some(b.id), app.icons[(b.id - 100) as usize]);
+        } else {
+            draw_button(hdc, b, active, hover_id == Some(b.id));
+        }
     }
     rect(hdc, 0, TOP_H + TAB_H, WIN_W, 2, LINE);
     let cy = TOP_H + TAB_H + 24;

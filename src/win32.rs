@@ -176,6 +176,8 @@ extern "system" {
     pub fn GetLastError() -> u32;
     pub fn SetWindowTextW(hwnd: HWND, text: *const u16) -> BOOL;
     pub fn InvalidateRect(hwnd: HWND, lp_rect: *const RECT, erase: BOOL) -> BOOL;
+    pub fn LoadImageW(hinst: HINSTANCE, name: *const u16, img_type: u32, cx: i32, cy: i32,
+        load: u32) -> HGDIOBJ;
 }
 
 #[link(name = "gdi32")]
@@ -200,9 +202,14 @@ extern "system" {
     pub fn SetDCPenColor(hdc: HDC, color: COLORREF) -> COLORREF;
     pub fn CreateCompatibleDC(hdc: HDC) -> HDC;
     pub fn CreateCompatibleBitmap(hdc: HDC, width: i32, height: i32) -> HBITMAP;
+    pub fn DeleteDC(hdc: HDC) -> BOOL;
     pub fn BitBlt(hdc_dst: HDC, x_dst: i32, y_dst: i32, width: i32, height: i32,
         hdc_src: HDC, x_src: i32, y_src: i32, rop: u32) -> BOOL;
 }
+
+// LoadImageW 参数
+pub const IMAGE_BITMAP: u32 = 0;
+pub const LR_LOADFROMFILE: u32 = 0x0010;
 
 #[link(name = "winmm")]
 extern "system" {
