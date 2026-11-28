@@ -25,7 +25,7 @@ cargo run -- simulate --days 60 --csv out/sim60.csv --seed 12345
 - **7 个功能页**：总览 / 农业 / 畜牧 / 工业 / 生物 / 库存 / 日志
 - **鼠标交互**：播种、浇水、收获、饲喂、清理、补水补电、推进一天；空格键快速推进
 - **实时状态**：DAY 计数、电量、水量、粪肥峰值、限电告警均从引擎实时读取
-- **音乐**：左下角开关，读取 `assets/audio/bgm.wav`；无素材时用合成环境音兜底
+- **音乐**：左下角开关，优先播放 **AI 生成的 BGM** `assets/audio/bgm.mp3`（科幻工业荒原氛围纯音乐，约 3.5 分钟，MCI 循环）；MP3 缺失时回退到合成环境音 `bgm.wav`
 - **美术**：7 个功能页标签已接入 **AI 生成的工业线稿图标**（荧光绿 on 近黑），见 `assets/icons/*.bmp`
 
 截图：`out/game-screenshot.bmp`（`python tools/screenshot.py` 可重截）。
@@ -63,7 +63,7 @@ src/
   sim.rs         headless 模拟器、CSV 账本、确定性对拍
   win32.rs       纯 std 的 Win32 API 声明（user32/gdi32/winmm，零外部依赖）
   client.rs      桌面游戏客户端：窗口、消息循环、GDI 绘制、命中和交互
-  audio.rs       winmm 音乐播放 + 合成环境音兜底
+  audio.rs       winmm 播放：MCI 循环 MP3（AI BGM）+ 合成 WAV 兜底
   main.rs        CLI: gui / info / selftest / simulate
 ```
 

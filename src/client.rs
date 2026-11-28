@@ -174,7 +174,7 @@ impl App {
                         unsafe { crate::audio::play_loop(&path); }
                         self.push_log("音乐: 开始播放".into());
                     } else {
-                        self.push_log("音乐: 未找到素材 (assets/audio/bgm.wav)".into());
+                        self.push_log("音乐: 未找到素材 (assets/audio/bgm.mp3 或 bgm.wav)".into());
                     }
                 } else {
                     unsafe { crate::audio::stop(); }

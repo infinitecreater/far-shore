@@ -214,6 +214,9 @@ pub const LR_LOADFROMFILE: u32 = 0x0010;
 #[link(name = "winmm")]
 extern "system" {
     pub fn PlaySoundW(psz_sound: *const u16, hmod: HINSTANCE, fdw_sound: u32) -> BOOL;
+    /// MCI 字符串接口，用于播放 MP3（PlaySoundW 不支持 MP3）。返回 0 成功。
+    pub fn mciSendStringW(lpsz_command: *const u16, lpsz_return: *mut u16,
+        cch_return: u32, hwnd_callback: *mut core::ffi::c_void) -> u32;
 }
 
 pub fn rgb(r: u8, g: u8, b: u8) -> COLORREF {

@@ -4,19 +4,52 @@
 use crate::win32::{BOOL, SND_ASYNC, SND_FILENAME, SND_LOOP, SND_NODEFAULT, utf16};
 use std::path::PathBuf;
 
-pub fn music_path() -> PathBuf {
+fn asset_path(name: &str) -> PathBuf {
     let mut p = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    p.push("assets/audio/bgm.wav");
+    p.push("assets/audio");
+    p.push(name);
     p
 }
 
+/// 主音源：AI 生成的 MP3（若存在），否则回退到合成 WAV。
+pub fn music_path() -> PathBuf {
+    let mp3 = asset_path("bgm.mp3");
+    if mp3.exists() { mp3 } else { asset_path("bgm.wav") }
+}
+
+fn mci(cmd: &str) -> u32 {
+    let wide = utf16(cmd);
+    unsafe {
+        crate::win32::mciSendStringW(wide.as_ptr(), core::ptr::null_mut(),
+            0, core::ptr::null_mut())
+    }
+}
+
+/// 用 MCI 打开并循环播放 MP3。alias 固定，重复播放前先关闭旧实例。
+unsafe fn play_mp3(path: &std::path::Path) -> BOOL {
+    mci("close farshore_bgm");
+    let p = path.to_string_lossy();
+    let open = format!("open \"{}\" type mpegvideo alias farshore_bgm", p);
+    if mci(&open) != 0 { return 0; }
+    if mci("play farshore_bgm repeat") != 0 { return 0; }
+    1
+}
+
 pub unsafe fn play_loop(path: &std::path::Path) -> BOOL {
+    let is_mp3 = path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("mp3"))
+        .unwrap_or(false);
+    if is_mp3 {
+        return play_mp3(path);
+    }
     let wide = utf16(&path.to_string_lossy());
     crate::win32::PlaySoundW(wide.as_ptr(), core::ptr::null_mut(),
         SND_FILENAME | SND_ASYNC | SND_LOOP | SND_NODEFAULT)
 }
 
 pub unsafe fn stop() {
+    mci("close farshore_bgm");
     crate::win32::PlaySoundW(core::ptr::null(), core::ptr::null_mut(),
         SND_ASYNC | SND_NODEFAULT);
 }
