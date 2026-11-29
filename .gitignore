@@ -1,0 +1,9 @@
+# 构建产物
+/target/
+
+# 运行时存档（数据定义 data/*.ron 不受影响）
+/far_shore_save.ron
+
+# 调试截图
+/verify*.png
+/final*.png

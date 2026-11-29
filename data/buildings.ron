@@ -1,0 +1,65 @@
+// 建筑定义。占地/建材/功率取自设计文档 v5.2 §14.7，M0 原型按可玩性做了最小化。
+(
+  buildings: [
+    (
+      id: "lander", name: "着陆舱", w: 4, d: 4, height: 1, stage: 0,
+      color: 0xb8b2a6, power_kw: 0.0, output_kwh: 0.0,
+      desc: "初始居住与冷藏。可拆解获取金属/电子件。",
+      cost: [],
+    ),
+    (
+      id: "solar_blanket", name: "柔性太阳能毯", w: 2, d: 2, height: 1, stage: 0,
+      color: 0x2e5f7a, power_kw: 0.0, output_kwh: 1.2,
+      desc: "峰值 200 W，晴天 1.2 kWh/天（天气系数结算）。",
+      cost: [(id: "metal", amount: 4.0), (id: "fiber", amount: 2.0)],
+    ),
+    (
+      id: "solar_rigid", name: "刚性太阳能板", w: 3, d: 2, height: 1, stage: 3,
+      color: 0x24507d, power_kw: 0.0, output_kwh: 2.4,
+      desc: "峰值 400 W，晴天 2.4 kWh/天。",
+      cost: [(id: "metal", amount: 8.0), (id: "glass", amount: 2.0), (id: "electronics_l1", amount: 2.0)],
+    ),
+    (
+      id: "water_tank", name: "储水罐", w: 2, d: 2, height: 1, stage: 0,
+      color: 0x4aa8d8, power_kw: 0.0, output_kwh: 0.0,
+      desc: "容量 500 L。田块灌溉从这里取水。",
+      cost: [(id: "metal", amount: 10.0)],
+    ),
+    (
+      id: "field", name: "田块", w: 4, d: 4, height: 1, stage: 0,
+      color: 0x6f7a43, power_kw: 0.0, output_kwh: 0.0,
+      desc: "16 m² 根层持水 40 L = 湿度 100%。可播种/浇水/收获。",
+      cost: [(id: "fiber", amount: 5.0), (id: "compost", amount: 10.0)],
+    ),
+    (
+      id: "compost_bin", name: "堆肥箱", w: 2, d: 2, height: 1, stage: 2,
+      color: 0x8b6b45, power_kw: 0.1, output_kwh: 0.0,
+      desc: "35 天成熟，30 kg/批。翻堆耗电 0.5 kWh/天。",
+      cost: [(id: "metal", amount: 5.0), (id: "fiber", amount: 2.0)],
+    ),
+    (
+      id: "pump", name: "水泵", w: 1, d: 1, height: 1, stage: 2,
+      color: 0x5c93b0, power_kw: 0.5, output_kwh: 0.0,
+      desc: "500 W，10 L/min。从地表补水到储水罐。",
+      cost: [(id: "metal", amount: 6.0), (id: "spare_part", amount: 1.0)],
+    ),
+    (
+      id: "tool_rack", name: "工具架", w: 2, d: 1, height: 1, stage: 1,
+      color: 0x9b8c72, power_kw: 0.0, output_kwh: 0.0,
+      desc: "存放工具。M1 可接入机器人动作。",
+      cost: [(id: "metal", amount: 5.0)],
+    ),
+    (
+      id: "cargo_hold", name: "货舱仓库", w: 2, d: 2, height: 1, stage: 0,
+      color: 0x8a8478, power_kw: 0.0, output_kwh: 0.0,
+      desc: "改造着陆舱货舱，容量 500 kg。原型中库存为共享池。",
+      cost: [(id: "metal", amount: 10.0)],
+    ),
+    (
+      id: "path", name: "金属步道", w: 1, d: 1, height: 1, stage: 0,
+      color: 0x6b6b66, power_kw: 0.0, output_kwh: 0.0,
+      desc: "1 格基础方块，用于标记道路与层间规划。",
+      cost: [(id: "metal", amount: 0.5)],
+    ),
+  ],
+)

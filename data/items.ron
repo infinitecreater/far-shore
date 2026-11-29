@@ -1,0 +1,22 @@
+// 《远岸 FAR SHORE》M0 最小物品表。数值取自设计文档 v5.2 §3.3 / §24。
+(
+  items: [
+    (id: "water",           name: "水",       mass: 1.0,  color: 0x4aa8d8, category: "消耗品"),
+    (id: "food",            name: "口粮",     mass: 1.0,  color: 0xd8b56a, category: "消耗品"),
+    (id: "seed_bean",       name: "速生豆种", mass: 0.01, color: 0x8fd15a, category: "农业"),
+    (id: "straw",           name: "秸秆",     mass: 1.0,  color: 0xc9b173, category: "农业"),
+    (id: "compost",         name: "堆肥",     mass: 1.0,  color: 0x8b6b45, category: "农业"),
+    (id: "feed",            name: "饲料",     mass: 1.0,  color: 0xd7a35b, category: "畜牧"),
+    (id: "fiber",           name: "纤维",     mass: 1.0,  color: 0xb8c58a, category: "农业"),
+    (id: "metal",           name: "金属",     mass: 1.0,  color: 0xa9a9a9, category: "工业"),
+    (id: "spare_part",      name: "备件",     mass: 0.5,  color: 0x8f9aa8, category: "工业"),
+    (id: "metal_ore",       name: "金属矿",   mass: 1.0,  color: 0x9a7d6b, category: "工业"),
+    (id: "mineral",         name: "矿物",     mass: 1.0,  color: 0x7f9cae, category: "工业"),
+    (id: "limestone",       name: "石灰石",   mass: 1.0,  color: 0xd2cec0, category: "工业"),
+    (id: "silica_sand",     name: "硅砂",     mass: 1.0,  color: 0xe0d5a6, category: "工业"),
+    (id: "coal",            name: "煤",       mass: 1.0,  color: 0x4a4744, category: "工业"),
+    (id: "electronics_l1",  name: "电子件L1", mass: 0.2,  color: 0x5fd3a6, category: "工业"),
+    (id: "glass",           name: "玻璃",     mass: 1.0,  color: 0xa9d4dc, category: "工业"),
+    (id: "plastic",         name: "塑料",     mass: 1.0,  color: 0xc7c1d8, category: "工业"),
+  ],
+)

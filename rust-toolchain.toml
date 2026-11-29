@@ -1,0 +1,4 @@
+# 本机 MSVC 环境缺少 Windows SDK Lib，使用 GNU 宿主工具链 + MinGW-w64。
+[toolchain]
+channel = "1.100.1-x86_64-pc-windows-gnu"
+profile = "minimal"
