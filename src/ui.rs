@@ -17,7 +17,7 @@ pub const CARD: Color = Color::new(0.17, 0.15, 0.13, 1.0);
 pub const TEXT: Color = Color::new(0.97, 0.94, 0.87, 1.0);
 pub const DIM: Color = Color::new(0.76, 0.73, 0.67, 1.0);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum UiAction {
     None,
     SelectSlot(usize),
@@ -38,6 +38,8 @@ pub enum UiAction {
     Lander,
     Save,
     Load,
+    /// 返回主页面（由主循环拦截处理）。
+    ToMenu,
     Close,
     Interact,
     Remove,

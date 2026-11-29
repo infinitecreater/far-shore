@@ -2,7 +2,7 @@
 //! 坐标约定：格子 (x,z) 的中心在整数坐标，水平占地 [x-0.5, x+0.5]。
 
 use crate::build::{BuildingInstance, WORLD_LIMIT};
-use crate::types::{terrain_height, EntityId};
+use crate::types::{terrain_at, terrain_height, EntityId};
 use crate::world::World;
 
 /// 玩家水平半径（格）；1 格 = 1 m，直径约 0.56 m。
@@ -19,6 +19,8 @@ pub enum Blocker {
     Boundary,
     Terrain,
     Building,
+    /// 水域：不可涉水通行。
+    Water,
 }
 
 impl Blocker {
@@ -27,6 +29,7 @@ impl Blocker {
             Blocker::Boundary => "世界边界",
             Blocker::Terrain => "地形陡坎",
             Blocker::Building => "建筑体积",
+            Blocker::Water => "水域",
         }
     }
 }
@@ -101,9 +104,14 @@ pub fn can_stand(
     let gx1 = px1.round() as i32;
     let gz0 = pz0.round() as i32;
     let gz1 = pz1.round() as i32;
-    // 玩家体积覆盖的每一格地形都不能高过脚底 + 台阶高度。
+    // 玩家体积覆盖的每一格地形都不能高过脚底 + 台阶高度，且不能踩进水里。
     for gx in gx0..=gx1 {
         for gz in gz0..=gz1 {
+            if terrain_at(world.seed, &world.terrain_cache, gx, gz).kind
+                == crate::types::TerrainKind::Water
+            {
+                return Err(Blocker::Water);
+            }
             let h = terrain_height(world.seed, gx, gz) as f32;
             if h > feet_m + STEP_HEIGHT + 1e-4 {
                 return Err(Blocker::Terrain);

@@ -33,7 +33,7 @@ fn key_bindings() -> Vec<(KeyCode, UiAction)> {
         (KeyCode::F, UiAction::Interact),
         (KeyCode::F5, UiAction::Save),
         (KeyCode::F9, UiAction::Load),
-        (KeyCode::Escape, UiAction::Close),
+        (KeyCode::Escape, UiAction::ToMenu),
         (KeyCode::Delete, UiAction::Remove),
         (KeyCode::Backspace, UiAction::Remove),
         (KeyCode::Y, UiAction::SkipDays(1)),
@@ -153,6 +153,11 @@ pub fn handle_action(
         UiAction::Inventory => ui.show_inventory = !ui.show_inventory,
         UiAction::Stash => report(ui, &world.execute(Command::Stash, defs)),
         UiAction::Lander => ui.show_lander = !ui.show_lander,
+        // 返回主页面由主循环拦截；走到这里时仅关闭已打开的面板。
+        UiAction::ToMenu => {
+            ui.show_inventory = false;
+            ui.show_lander = false;
+        }
         UiAction::Close => {
             ui.show_inventory = false;
             ui.show_lander = false;
@@ -197,6 +202,16 @@ pub fn handle_action(
                     } else if kind == "water_tank" || kind == "pump" {
                         handle_action(UiAction::Refill, world, defs, ui, selected);
                     }
+                } else if crate::types::terrain_at(
+                    world.seed,
+                    &world.terrain_cache,
+                    pos.x,
+                    pos.z,
+                )
+                .kind
+                    == crate::types::TerrainKind::Water
+                {
+                    report(ui, &world.execute(Command::CollectWater { pos }, defs));
                 } else {
                     handle_action(UiAction::Mine(pos), world, defs, ui, selected);
                 }

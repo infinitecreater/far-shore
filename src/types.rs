@@ -88,6 +88,8 @@ pub fn clamp(v: f32, lo: f32, hi: f32) -> f32 {
 pub enum TerrainKind {
     Regolith,
     Rock,
+    /// 水域：不可通行、不可建造，岸边可用 F 取水。
+    Water,
     MetalOre,
     MineralOre,
     Limestone,
@@ -100,6 +102,7 @@ impl TerrainKind {
         match self {
             TerrainKind::Regolith => "风化层",
             TerrainKind::Rock => "裸岩",
+            TerrainKind::Water => "水域",
             TerrainKind::MetalOre => "金属矿脉",
             TerrainKind::MineralOre => "矿物矿脉",
             TerrainKind::Limestone => "石灰石矿脉",
@@ -121,6 +124,7 @@ impl TerrainKind {
         match self {
             TerrainKind::Regolith => (0.28, 0.25, 0.22),
             TerrainKind::Rock => (0.36, 0.34, 0.31),
+            TerrainKind::Water => (0.10, 0.34, 0.46),
             TerrainKind::MetalOre => (0.48, 0.36, 0.30),
             TerrainKind::MineralOre => (0.31, 0.41, 0.48),
             TerrainKind::Limestone => (0.62, 0.60, 0.54),
@@ -210,9 +214,34 @@ pub fn far_band_node(seed: u64, x: i32, z: i32) -> Option<TerrainCell> {
     })
 }
 
+/// 水域判定：着陆区 12 格内保持干燥（保证出生与建造安全），
+/// 外围按种子生成确定性湖泊——用低频噪声阈值成片，越远水域越密。
+/// 单个水格高度固定为 0，水面在渲染时略低于地面。
+pub fn water_at(seed: u64, x: i32, z: i32) -> bool {
+    if x.abs() <= 12 && z.abs() <= 12 {
+        return false;
+    }
+    // 用 6 格步长采样低频噪声，让水域成片而非随机散点。
+    let wx = (x as f32 * 0.08).sin() + ((x + z) as f32 * 0.05).cos();
+    let wz = (z as f32 * 0.09).cos() + ((x - z) as f32 * 0.04).sin();
+    let field = wx + wz;
+    // 距离越远越容易成水，近带只保留少量湖泊。
+    let dist = x.abs().max(z.abs());
+    let threshold = if dist <= 40 { 1.55 } else if dist <= 120 { 1.25 } else { 1.05 };
+    if field < threshold {
+        return false;
+    }
+    // 用坐标哈希补充细节，打散过于规则的边界。
+    (hash_coord(seed, x, z) % 5) != 0
+}
+
 /// 地表高度（米，0..3）。着陆舱周边 5 格平坦，外围按种子平滑起伏；
 /// 1 格 = 1 m，层高 4 m（§2.4）。高度不缓存，始终由种子确定性生成。
 pub fn terrain_height(seed: u64, x: i32, z: i32) -> i32 {
+    // 水面固定为 0 米，岸边与陆地自然形成高差。
+    if water_at(seed, x, z) && near_band_node(seed, x, z).is_none() && far_band_node(seed, x, z).is_none() {
+        return 0;
+    }
     let edge = (x.abs() - 5).max(z.abs() - 5);
     if edge <= 0 {
         return 0;
@@ -239,6 +268,13 @@ pub fn terrain_at(seed: u64, cache: &HashMap<(i32, i32), TerrainCell>, x: i32, z
     }
     if let Some(cell) = far_band_node(seed, x, z) {
         return cell;
+    }
+    // 矿脉优先于水域，避免采矿点被水覆盖；其余格子按水位判定。
+    if water_at(seed, x, z) {
+        return TerrainCell {
+            kind: TerrainKind::Water,
+            remaining_kg: 0.0,
+        };
     }
     let h = hash_coord(seed, x, z);
     let kind = match h % 100 {
@@ -287,6 +323,46 @@ mod tests {
             far_band_node(42, 120, 3).map(|c| c.remaining_kg)
         );
         assert!(far_band_node(42, 3, 3).is_none(), "近带不使用程序化矿脉");
+    }
+
+    #[test]
+    fn water_is_deterministic_and_keeps_base_dry() {
+        // 出生与着陆区 12 格内不应有水。
+        for x in -12..=12 {
+            for z in -12..=12 {
+                assert!(!water_at(42, x, z), "着陆区应保持干燥: ({x},{z})");
+            }
+        }
+        // 外围应能生成确定性水域，且同种子两次一致。
+        let mut count = 0;
+        for x in 20..80 {
+            for z in -60..60 {
+                if water_at(42, x, z) {
+                    count += 1;
+                    assert_eq!(water_at(42, x, z), water_at(42, x, z));
+                }
+            }
+        }
+        assert!(count > 0, "外围应生成水域");
+        // water_at 只依赖坐标与种子。
+        assert_eq!(water_at(42, 50, 30), water_at(42, 50, 30));
+    }
+
+    #[test]
+    fn terrain_at_marks_water_cells() {
+        let mut found = false;
+        for x in 20..80 {
+            for z in -60..60 {
+                let ore = near_band_node(42, x, z).is_some() || far_band_node(42, x, z).is_some();
+                if water_at(42, x, z) && !ore {
+                    let cell = terrain_at(42, &HashMap::new(), x, z);
+                    assert_eq!(cell.kind, TerrainKind::Water);
+                    assert_eq!(terrain_height(42, x, z), 0, "水面应为 0 米");
+                    found = true;
+                }
+            }
+        }
+        assert!(found, "应存在水域格");
     }
 
     #[test]

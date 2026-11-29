@@ -7,6 +7,7 @@ mod data;
 mod farm;
 mod input;
 mod inventory;
+mod menu;
 mod player;
 mod render;
 mod save;
@@ -17,7 +18,7 @@ mod world;
 
 use data::Defs;
 use macroquad::prelude::*;
-use render::{draw_world, hex_color, with_alpha, Camera, Fonts};
+use render::{draw_label, draw_world, hex_color, with_alpha, Camera, Fonts};
 use types::{clamp, GridPos};
 use ui::UiState;
 use world::{Command, World};
@@ -45,12 +46,45 @@ async fn main() {
     let mut selected: Option<GridPos> = None;
     let mut panning = false;
     let mut last_mouse = Vec2::ZERO;
+    let mut in_menu = true;
 
     loop {
         let dt = get_frame_time().min(0.05);
         let sw = screen_width();
         let sh = screen_height();
         let center = Vec2::new(sw * 0.5 - 120.0, sh * 0.5 + 10.0);
+
+        // ---- 主页面 ----
+        if in_menu {
+            let has_save = std::path::Path::new(save::SAVE_PATH).exists();
+            match menu::draw(&fonts, has_save) {
+                menu::MenuAction::Start => {
+                    world = World::new(20261129);
+                    cam = Camera::default();
+                    selected = None;
+                    ui = UiState::default();
+                    in_menu = false;
+                }
+                menu::MenuAction::Continue => {
+                    match save::load() {
+                        Ok(w) => {
+                            world = w;
+                            cam = Camera::default();
+                            selected = None;
+                            ui = UiState::default();
+                            in_menu = false;
+                        }
+                        Err(e) => {
+                            // 存档损坏时停在主页面，用 toast 之外的简提示反馈。
+                            draw_label(&fonts, &format!("载入失败：{e}"), sw * 0.5 - 160.0, sh - 130.0, 14.0, ui::RED);
+                        }
+                    }
+                }
+                menu::MenuAction::None => {}
+            }
+            next_frame().await;
+            continue;
+        }
 
         // ---- 时间推进 ----
         let events = world.tick(dt);
@@ -64,7 +98,21 @@ async fn main() {
 
         // ---- 输入：一次性动作由 input 模块统一分发 ----
         for action in input::poll_actions() {
+            // Esc 返回主页面：面板打开时先关面板，否则回主菜单。
+            if action == ui::UiAction::ToMenu {
+                if ui.show_inventory || ui.show_lander {
+                    ui.show_inventory = false;
+                    ui.show_lander = false;
+                } else {
+                    in_menu = true;
+                }
+                break;
+            }
             input::handle_action(action, &mut world, &defs, &mut ui, &mut selected);
+        }
+        if in_menu {
+            next_frame().await;
+            continue;
         }
 
         // ---- 移动与相机跟随 ----

@@ -185,6 +185,7 @@ pub fn draw_world(
                 continue;
             }
             let cell = terrain_at(world.seed, &world.terrain_cache, x, z);
+            let is_water = cell.kind == crate::types::TerrainKind::Water;
             let (r, g, b) = cell.kind.color();
             let mut shade = 1.0;
             if night {
@@ -199,14 +200,17 @@ pub fn draw_world(
                 (x as f32 + 0.5, z as f32 + 0.5),
                 (x as f32 - 0.5, z as f32 + 0.5),
             ];
+            // 水面下沉 0.35 m，露出岸边侧壁，形成可见水位。
+            let surface = if is_water { h - 0.35 } else { h };
             let top: Vec<Vec2> = corners
                 .iter()
-                .map(|(cx, cz)| cam.project_m(*cx, *cz, h, screen_center))
+                .map(|(cx, cz)| cam.project_m(*cx, *cz, surface, screen_center))
                 .collect();
 
             // 相邻较低时露出侧壁；较高的一侧由邻格自己覆盖。
-            let hx = terrain_height(world.seed, x + 1, z) as f32;
-            let hz = terrain_height(world.seed, x, z + 1) as f32;
+            // 水格相邻按水位高度比较，让陆地一侧露出岸壁。
+            let hx = neighbor_surface(world.seed, &world.terrain_cache, x + 1, z);
+            let hz = neighbor_surface(world.seed, &world.terrain_cache, x, z + 1);
             if hx < h {
                 let low = hx;
                 let b1 = cam.project_m(corners[1].0, corners[1].1, low, screen_center);
@@ -219,9 +223,22 @@ pub fn draw_world(
                 let b3 = cam.project_m(corners[3].0, corners[3].1, low, screen_center);
                 quad(top[2], top[3], b3, b2, Color::new(r * shade * 0.43, g * shade * 0.43, b * shade * 0.43, alpha));
             }
-            quad(top[0], top[1], top[2], top[3], Color::new(r * shade, g * shade, b * shade, alpha));
+            let face = Color::new(r * shade, g * shade, b * shade, alpha);
+            quad(top[0], top[1], top[2], top[3], face);
             for i in 0..4 {
                 draw_line(top[i].x, top[i].y, top[(i + 1) % 4].x, top[(i + 1) % 4].y, 1.0, with_alpha(Color::new(0.02, 0.02, 0.02, 1.0), alpha * 0.6));
+            }
+
+            // 水面波纹：两条随时间起伏的浅色短线，纯几何无贴图。
+            if is_water && alpha > 0.5 {
+                let t = get_time() as f32;
+                for k in 0..2 {
+                    let phase = (t * 0.6 + x as f32 * 0.3 + z as f32 * 0.2 + k as f32 * 1.7).sin();
+                    let off = phase * 0.16;
+                    let a = cam.project_m(x as f32 - 0.28 + off, z as f32 - 0.12, surface, screen_center);
+                    let b = cam.project_m(x as f32 + 0.22 + off, z as f32 - 0.12, surface, screen_center);
+                    draw_line(a.x, a.y, b.x, b.y, 1.5, with_alpha(Color::new(0.55, 0.82, 0.92, 1.0), 0.45));
+                }
             }
 
             if cell.remaining_kg > 0.0 {
@@ -376,6 +393,21 @@ pub fn draw_world(
                 }
             }
         }
+    }
+}
+
+/// 邻格的可视高度：水格取下沉后的水位，陆地取地形高度。
+fn neighbor_surface(
+    seed: u64,
+    cache: &std::collections::HashMap<(i32, i32), crate::types::TerrainCell>,
+    x: i32,
+    z: i32,
+) -> f32 {
+    let h = terrain_height(seed, x, z) as f32;
+    if terrain_at(seed, cache, x, z).kind == crate::types::TerrainKind::Water {
+        h - 0.35
+    } else {
+        h
     }
 }
 

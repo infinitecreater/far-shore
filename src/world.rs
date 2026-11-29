@@ -8,7 +8,7 @@ use crate::farm::{CropKind, PendingKind, Plot};
 use crate::inventory::Inventory;
 use crate::player::Player;
 use crate::sim::{weather_for, PowerGrid, SimClock, Weather};
-use crate::types::{clamp, terrain_at, ActionError, EntityId, GridPos, TerrainCell};
+use crate::types::{clamp, terrain_at, water_at, ActionError, EntityId, GridPos, TerrainCell};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -85,6 +85,8 @@ pub enum Command {
     Place { def_id: String, pos: GridPos, rotation: u8 },
     Remove { id: EntityId },
     Mine { pos: GridPos, kg: f32 },
+    /// 在水域岸边取水（装进随身水袋）。
+    CollectWater { pos: GridPos },
     /// 在着陆舱附近把背包物资转存货舱。
     Stash,
     Plant { building_id: EntityId, crop: CropKind },
@@ -196,6 +198,7 @@ impl World {
             Command::Remove { id } => self.remove(id, defs)?,
             Command::Stash => self.stash()?,
             Command::Mine { pos, kg } => self.mine(pos, kg)?,
+            Command::CollectWater { pos } => self.collect_water(pos)?,
             Command::Plant { building_id, crop } => self.plant(building_id, crop)?,
             Command::Water { building_id, liters } => self.water(building_id, liters)?,
             Command::Harvest { building_id } => self.harvest(building_id)?,
@@ -284,6 +287,15 @@ impl World {
             .ok_or_else(|| ActionError::NotFound(def_id.clone()))?
             .clone();
         validate_placement(&def, pos, rotation, self.stage, defs, &self.occupancy)?;
+        // 水面不可建造（矿脉等已占优先级的格子不算水域）。
+        let (pw, pd) = if rotation % 2 == 0 { (def.w, def.d) } else { (def.d, def.w) };
+        for dx in 0..pw as i32 {
+            for dz in 0..pd as i32 {
+                if water_at(self.seed, pos.x + dx, pos.z + dz) {
+                    return Err(ActionError::Invalid("水面不可建造".into()));
+                }
+            }
+        }
         // 不能把方块盖在玩家身上（三维体积相交）。
         let probe = BuildingInstance::new(self.next_id, &def, pos, rotation);
         if collision::overlaps_instance(
@@ -363,6 +375,27 @@ impl World {
         self.terrain_cache.insert((pos.x, pos.z), updated);
         self.stats.mined_kg += amount;
         Ok(Effect::ok(format!("开采 {} {:.1} kg（矿脉剩余 {:.1} kg）", kind.label(), amount, remaining)))
+    }
+
+    /// 岸边取水：目标格必须是水域，玩家需在其相邻 1 格内，每次 5 L 进随身水袋。
+    fn collect_water(&mut self, pos: GridPos) -> Result<Effect, ActionError> {
+        let cell = terrain_at(self.seed, &self.terrain_cache, pos.x, pos.z);
+        if cell.kind != crate::types::TerrainKind::Water {
+            return Err(ActionError::Invalid("此处不是水域".into()));
+        }
+        let px = self.player.x.round() as i32;
+        let pz = self.player.z.round() as i32;
+        if (px - pos.x).abs().max((pz - pos.z).abs()) > 1 {
+            return Err(ActionError::Invalid("需靠近水边才能取水".into()));
+        }
+        let free = self.backpack.capacity_kg - self.backpack.total_mass();
+        if free < 1.0 {
+            return Err(ActionError::NoSpace);
+        }
+        let amount = 5.0_f32.min(free);
+        self.backpack.add("water", amount, self.next_id)?;
+        self.next_id += 1;
+        Ok(Effect::ok(format!("取水 {amount:.0} L → 水袋（当前 {:.0} L）", self.total_of("water"))))
     }
 
     fn plant(&mut self, building_id: EntityId, crop: CropKind) -> Result<Effect, ActionError> {
@@ -727,8 +760,10 @@ mod tests {
     #[test]
     fn player_height_follows_ground_and_jump_lands() {
         let (mut w, _) = world();
-        w.player.x = 21.0;
-        w.player.z = 1.0;
+        // 选一个非水域格（水域会阻挡站立与跳跃）。
+        let (lx, lz) = nearest_land(w.seed);
+        w.player.x = lx as f32;
+        w.player.z = lz as f32;
         let ground = w.ground_height(w.player.x, w.player.z);
         for _ in 0..120 {
             w.update_height(1.0 / 60.0);
@@ -853,12 +888,19 @@ mod tests {
     #[test]
     fn map_is_unbounded_for_normal_travel() {
         let (mut w, _) = world();
-        // 远离出生点数百格仍可自由移动，矿脉由种子程序化生成。
-        w.player.x = 400.0;
-        w.player.z = -260.0;
+        // 远离出生点数百格仍可自由移动：找一处远处的非水域格。
+        let (lx, lz) = (400_i32, -260_i32);
+        let (fx, fz) = if water_at(w.seed, lx, lz) {
+            // 就近偏移到相邻陆地，避免水阻挡干扰边界测试。
+            (lx + 1, lz)
+        } else {
+            (lx, lz)
+        };
+        w.player.x = fx as f32;
+        w.player.z = fz as f32;
         w.player.height = w.ground_height(w.player.x, w.player.z);
         w.move_player(1.0, 0.0, 0.05);
-        assert!(w.player.x > 400.0, "无限地图不应在旧边界处停住");
+        assert!(w.player.x > fx as f32, "无限地图不应在旧边界处停住");
         assert_ne!(w.player.last_blocker, Some(Blocker::Boundary));
     }
 
@@ -931,6 +973,83 @@ mod tests {
         assert!(r.is_ok(), "{:?}", r);
         assert_eq!(w.backpack.mass_of("metal_ore"), 0.0);
         assert_eq!(w.inventory.mass_of("metal_ore"), 5.0);
+    }
+
+    /// 找一处非水域、非矿脉的平坦陆地（仅测试辅助）。
+    fn nearest_land(seed: u64) -> (i32, i32) {
+        for x in 13..70 {
+            for z in -60..60 {
+                if !water_at(seed, x, z)
+                    && terrain_at(seed, &std::collections::HashMap::new(), x, z)
+                        .kind
+                        .item_id()
+                        .is_none()
+                {
+                    return (x, z);
+                }
+            }
+        }
+        (0, 0)
+    }
+
+    /// 在当前种子下找到距出生点最近的水域格（仅测试辅助）。
+    fn nearest_water(seed: u64) -> Option<(i32, i32)> {
+        let mut best: Option<(i32, (i32, i32))> = None;
+        for x in 13..70 {
+            for z in -60..60 {
+                if water_at(seed, x, z) {
+                    let d = x.abs() + z.abs();
+                    if best.map_or(true, |(bd, _)| d < bd) {
+                        best = Some((d, (x, z)));
+                    }
+                }
+            }
+        }
+        best.map(|(_, p)| p)
+    }
+
+    #[test]
+    fn collect_water_requires_proximity_and_fills_bag() {
+        let (mut w, defs) = world();
+        let (x, z) = nearest_water(w.seed).expect("外围应有水域");
+        let far = w.execute(
+            Command::CollectWater { pos: GridPos::new(x, 0, z) },
+            &defs,
+        );
+        assert!(far.is_err(), "远离水边不能取水");
+
+        w.player.x = x as f32 + 1.0;
+        w.player.z = z as f32;
+        let before = w.backpack.mass_of("water");
+        let r = w.execute(
+            Command::CollectWater { pos: GridPos::new(x, 0, z) },
+            &defs,
+        );
+        assert!(r.is_ok(), "{:?}", r);
+        assert!(w.backpack.mass_of("water") > before, "取水应进入水袋");
+    }
+
+    #[test]
+    fn water_blocks_player_movement() {
+        let (mut w, _) = world();
+        let (x, z) = nearest_water(w.seed).expect("外围应有水域");
+        // 从水格西侧 2 格处向东走，应被水域挡住。
+        w.player.x = x as f32 - 2.0;
+        w.player.z = z as f32;
+        w.player.height = 0.0;
+        w.move_player(1.0, 0.0, 0.5);
+        assert!(w.player.x < x as f32 - 0.5, "玩家不应踏入水域: {}", w.player.x);
+        assert_eq!(w.player.last_blocker, Some(Blocker::Water));
+    }
+
+    #[test]
+    fn cannot_build_on_water() {
+        let (mut w, defs) = world();
+        let (x, z) = nearest_water(w.seed).expect("外围应有水域");
+        w.execute(Command::DismantleLander { part_id: "shield".into() }, &defs).unwrap();
+        let pos = GridPos::new(x, 0, z);
+        let r = w.execute(Command::Place { def_id: "path".into(), pos, rotation: 0 }, &defs);
+        assert!(r.is_err(), "水面不可建造: {:?}", r);
     }
 
     #[test]
