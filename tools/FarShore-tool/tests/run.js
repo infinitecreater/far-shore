@@ -45,7 +45,7 @@ function t(name, fn) {
   catch (e) { fail++; console.log('  FAIL  ' + name + ' -> ' + e.message); }
 }
 
-console.log('== FAR SHORE Logic Studio · 普通 Rust 生成器 ==');
+console.log('== FarShore-tool · 普通 Rust 生成器 ==');
 
 /* ── 口径：普通 Rust，不带任何游戏框架痕迹 ───────────────────── */
 const FRAMEWORK = ['crate::', 'World', 'Command::', 'DaySystem', 'hash64', 'id64',
@@ -162,14 +162,34 @@ t('控制流：if/else、for step、while、break、continue、return、注释�
   assert.ok(g.rust.includes('return;'));
 });
 
-t('函数返回值：自动补默认尾表达式，return 带值', function () {
+t('函数末尾已有 return 时不再补冗余的默认尾表达式', function () {
   const g = G.generate(st([
     fn('calc', 'a: f64', 'f64', B('rs_return', {}, { VALUE: V(vr('a')) })),
     main(B('rs_print', { LABEL: '' }, { VALUE: V(B('rs_call_expr', { NAME: 'calc', ARGS: '1.0' })) }))
   ]));
   assert.ok(g.rust.includes('fn calc(a: f64) -> f64 {'));
   assert.ok(g.rust.includes('return a;'));
+  assert.ok(!g.rust.includes('0.0f64'), '末尾已有 return，不应再补默认尾表达式');
+});
+
+t('函数末尾没有 return 时仍补默认尾表达式，保证可编译', function () {
+  const g = G.generate(st([
+    fn('calc2', '', 'f64', B('rs_comment', { TEXT: 'todo' })),
+    main(B('rs_comment', { TEXT: 'ok' }))
+  ]));
   assert.ok(g.rust.includes('0.0f64'));
+  assert.strictEqual(g.report.ok, true);
+});
+
+t('顶层 / 方法积木误放进函数体会报错', function () {
+  const r = G.validate(st([
+    main(chain([
+      B('rs_comment', { TEXT: 'x' }),
+      B('rs_method', { NAME: 'bad', RECEIVER: 'ref', EXTRA: '', RET: 'none' })
+    ]))
+  ]));
+  assert.strictEqual(r.ok, false);
+  assert.ok(r.errors.some(e => e.indexOf('不能放进函数体') >= 0));
 });
 
 t('两个 fn main() 会报错', function () {

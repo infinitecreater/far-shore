@@ -384,7 +384,11 @@
         return [L(ind, '// ' + raw(f, 'TEXT', '').replace(/\r?\n/g, ' '))];
 
       default:
-        ctx.warnings.push('未知的语句积木 ' + node.type + '，已跳过');
+        if (ITEM_RE.test(node.type) || node.type === 'rs_method') {
+          ctx.errors.push(node.type + ' 是顶层/方法积木，不能放进函数体：请放到最外层，或放进 impl 的 DO 槽');
+        } else {
+          ctx.warnings.push('未知的语句积木 ' + node.type + '，已跳过');
+        }
         return [];
     }
   }
@@ -420,7 +424,11 @@
   function fnBody(node, ctx, ind, ret, implName, paramsText) {
     return withScope(ctx, ret, implName, paramsText, function () {
       var lines = stmtChain(inp(node, 'DO'), ctx, ind + '    ');
-      if (ret !== 'none') lines.push(L(ind + '    ', defaultVal(ret)));
+      var bodyNodes = chainNodes(inp(node, 'DO'));
+      // 末尾已有 return 时不再补默认尾表达式（return 是 ! 类型，rustc 能正确推断）。
+      if (ret !== 'none' && !(bodyNodes.length && bodyNodes[bodyNodes.length - 1].type === 'rs_return')) {
+        lines.push(L(ind + '    ', defaultVal(ret)));
+      }
       return lines;
     });
   }
@@ -530,7 +538,7 @@
 
     var head = [
       '// ===============================================================',
-      '// FAR SHORE Logic Studio — 生成的【普通 Rust】源码',
+      '// FarShore-tool — 生成的【普通 Rust】源码',
       '// 仅用标准库：不依赖 far-shore 引擎、不依赖任何外部 crate',
       '// 编译： rustc --edition 2021 generated.rs -o generated',
       '// 运行： ./generated   （Windows: generated.exe）',

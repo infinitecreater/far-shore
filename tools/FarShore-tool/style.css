@@ -1,4 +1,4 @@
-/* §21.1 视觉统一：深灰底 / 琥珀强调 / 薄荷数据 / 暗红告警 */
+/* FarShore-tool · 深灰底 / 琥珀强调 / 薄荷数据 / 暗红告警 */
 :root {
   --bg: #14171c;
   --panel: #1b2027;
@@ -93,4 +93,57 @@ main { flex: 1 1 auto; display: flex; min-height: 0; }
   position: fixed; inset: 0; z-index: 99; padding: 40px;
   background: #1a1010; color: #ffb4ad;
   white-space: pre-wrap; font: 13px/1.6 Consolas, monospace; overflow: auto;
+}
+
+/* ── Blockly 自带亮色主题兜底 ─────────────────────────────────────
+   实测问题（离线 file:// + 深色页面）：
+     · .blocklyToolboxCategory 背景透明、文字继承页面浅色，画在 Blockly 的
+       #ddd 工具箱上几乎不可见，只有选中项（有行内色）能看见。
+     · 画布 / flyout 默认白色，与深灰框架割裂。
+     · 缩放 / 垃圾桶图标默认引用外部 CDN sprite，离线加载失败变破碎图。
+   这里统一覆盖为深色主题；图标文件由 vendor/media/ 本地提供。          */
+.blocklyToolboxDiv {
+  background-color: var(--panel) !important;
+  border-right: 1px solid var(--line) !important;
+}
+.blocklyToolboxCategory {
+  color: #e6ecf3 !important;
+  background-color: #262e38 !important;
+  border-bottom: 1px solid var(--line) !important;
+  border-left: 4px solid var(--amber) !important;
+  border-radius: 0 !important;
+  margin: 0 !important;
+  padding: 0 10px !important;
+  height: 25px !important;
+  line-height: 25px !important;
+  font-weight: 500;
+  cursor: pointer;
+}
+.blocklyToolboxCategory:nth-child(1) { border-left-color: #a56fd6 !important; }
+.blocklyToolboxCategory:nth-child(2) { border-left-color: #c06fd0 !important; }
+.blocklyToolboxCategory:nth-child(3) { border-left-color: #e8a33d !important; }
+.blocklyToolboxCategory:nth-child(4) { border-left-color: #7fd1b9 !important; }
+.blocklyToolboxCategory:nth-child(5) { border-left-color: #6fa8dc !important; }
+.blocklyToolboxCategory:nth-child(6) { border-left-color: #d76a62 !important; }
+.blocklyToolboxCategory:hover { background-color: #313b47 !important; }
+.blocklyToolboxCategory[aria-selected="true"] {
+  background-color: #3a2f1c !important;
+  color: #ffd79a !important;
+}
+.blocklyFlyout { background-color: var(--panel) !important; }
+.blocklyFlyoutBackground { fill: var(--panel) !important; fill-opacity: 1 !important; }
+.blocklySvg { background-color: var(--bg) !important; }
+.blocklyWorkspaceBackground { fill: var(--bg) !important; }
+.blocklyMainBackground { fill: var(--bg) !important; }
+.blocklyScrollbarHandle { fill: #4a5563 !important; }
+/* sprites.png 里的图标是深色，反色后才能在深底上看清 */
+.blocklyZoom image, .blocklyTrash image { filter: invert(1) brightness(1.4); }
+
+/* 窄视口（含浏览器缩放 125% / 150%）：改成上下布局，保证预览面板不被挤出屏幕 */
+@media (max-width: 960px) {
+  main { flex-direction: column; }
+  .left { flex: 1 1 55%; border-right: none; border-bottom: 1px solid var(--line); }
+  .right { flex: 1 1 45%; min-width: 0; min-height: 220px; }
+  #blocklyDiv { min-height: 240px; }
+  .top { flex-wrap: wrap; }
 }

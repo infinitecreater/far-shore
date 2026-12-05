@@ -1,5 +1,5 @@
 /*!
- * blocks.js — FAR SHORE Logic Studio（普通 Rust 模式）的积木定义
+ * blocks.js — FarShore-tool（普通 Rust 模式）的积木定义
  *
  * 目标：拖积木 -> 生成【普通、独立、可编译的 Rust 源码】。
  *   · 只依赖标准库，不依赖 far-shore 引擎 / World / Command / hash64 / 任何外部 crate

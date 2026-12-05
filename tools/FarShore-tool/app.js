@@ -93,7 +93,7 @@
   };
 
   var HELP = [
-    'FAR SHORE Logic Studio — 普通 Rust 可视化编程器',
+    'FarShore-tool — 普通 Rust 可视化编程器',
     '',
     '用途：拖积木写【普通 Rust 源码】。生成的文件只用标准库，',
     '不依赖 far-shore 引擎 / World / Command / hash64 / 任何外部 crate，',
@@ -156,7 +156,8 @@
       FSBlocks.define();
       workspace = Blockly.inject('blocklyDiv', {
         toolbox: $('toolbox'),
-        grid: { spacing: 20, length: 2, colour: '#2a313a', snap: true },
+        media: 'vendor/media/',
+        grid: { spacing: 20, length: 2, colour: '#3a4552', snap: true },
         trashcan: true, scrollbars: true,
         zoom: {
           controls: true, wheel: true, startScale: 0.75,
