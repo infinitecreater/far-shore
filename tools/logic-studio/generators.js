@@ -1,63 +1,57 @@
 /*!
- * generators.js — 积木 JSON → Rust 游戏逻辑源码 + 校验。
+ * generators.js — 积木 JSON -> 【普通 Rust】源码 + 校验
+ *
+ * 目标：产出独立、可编译、只用标准库的 Rust 文件。
+ *   · 不引用 crate:: / World / Command / DaySystem / hash64 / Suite / 任何外部 crate
+ *   · 不加游戏框架的护栏（没有 f32::EPSILON、没有 1e-4 容差、没有 tick 预算、没有 TODO(P2)）
+ *   · 就是普通 Rust：fn / struct / impl / let / if / for / while / println! / vec! / format!
  *
  * 只读 Blockly.serialization.workspaces.save() 的纯 JSON，不碰 Blockly 对象，
  * 因此可在 Node 里单测：node tests/run.js
  *
- * 生成的 Rust 严格对齐 framework demo / far-shore 的真实 API：
- *   World::{get, var, set_var, execute, snapshot}
- *   Command::{Set, Produce, AdvanceDay}
- *   DaySystem::{id, priority, tick}
- *   hash64(seed, day, id64(tag), seq) / Suite::add
- * 不使用 rand()、系统时间、文件 IO；所有写入走 Command 单一入口（§22）。
- *
- * 扩展点 2：加一种积木 = valueOf() 或 stmtOf() 里加一个 case + validate() 加检查。
+ * 扩展点 2：加一种积木 = val() 或 stmt() 加一个 case + validate() 加检查。
  */
 (function (global) {
   'use strict';
 
-  var TICK_BUDGET = 10000; // §16 沙箱：10,000 操作/tick
+  var VALUE_RE = /^rs_(number|int|bool|text|var|arith|compare|logic|not|call_expr|vec|cast|format|len|struct_lit)$/;
+  var ITEM_RE  = /^rs_(main|fn|struct|impl)$/;
+  var NUMERIC  = { f64: 1, i32: 1, u32: 1, usize: 1 };
 
   /* ── 小工具 ─────────────────────────────────────────────────── */
 
-  function num(x) {
-    var v = Number(x);
-    if (!isFinite(v)) return '0f32';
-    return String(parseFloat(v.toFixed(4))) + 'f32';
-  }
-  function intOf(x, d) {
-    var v = Math.round(Number(x));
-    return isFinite(v) ? v : d;
-  }
   function sv(f, k, d) {
     var v = f[k];
     return (v === undefined || v === null) ? d : String(v).trim();
+  }
+  function raw(f, k, d) {
+    var v = f[k];
+    return (v === undefined || v === null) ? d : String(v);
   }
   function rs(s) {
     return '"' + String(s == null ? '' : s)
       .replace(/\\/g, '\\\\').replace(/"/g, '\\"')
       .replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t') + '"';
   }
-  /** 放进 format! 字符串字面量里的文本：额外转义 { } */
-  function fmtText(s) {
-    return rs(s).slice(1, -1).replace(/\{/g, '{{').replace(/\}/g, '}}');
+  function num(x) {
+    var v = Number(x);
+    if (!isFinite(v)) return '0.0f64';
+    var s = String(parseFloat(v.toFixed(6)));
+    if (!/[.eE]/.test(s)) s += '.0';
+    return s + 'f64';
   }
-  function snake(s) {
-    var v = String(s || '').toLowerCase().replace(/[^a-z0-9_]+/g, '_')
-      .replace(/^_+|_+$/g, '');
-    if (!v) return 'unnamed';
-    if (/^[0-9]/.test(v)) v = '_' + v;
-    return v;
+  function intOf(x, d) {
+    var v = Math.round(Number(x));
+    return isFinite(v) ? v : d;
   }
-  function pascal(s) {
-    var parts = String(s || '').split(/[^A-Za-z0-9]+/).filter(Boolean);
-    var v = parts.length
-      ? parts.map(function (p) { return p.charAt(0).toUpperCase() + p.slice(1); }).join('')
-      : 'Unnamed';
-    if (/^[0-9]/.test(v)) v = 'S' + v;
-    return /System$/.test(v) ? v : v + 'System';
+  function isIdent(s) { return /^[A-Za-z_][A-Za-z0-9_]*$/.test(s); }
+  function isPath(s)  { return /^[A-Za-z_][A-Za-z0-9_!]*(?:\.[A-Za-z_][A-Za-z0-9_!]*)*$/.test(s); }
+  function truthy(v)  { return v === true || String(v).toUpperCase() === 'TRUE'; }
+  function uniq(a)    { return a.filter(function (e, i, arr) { return arr.indexOf(e) === i; }); }
+  function splitFields(s) {
+    return String(s || '').split(/[,\n]/).map(function (x) { return x.trim().replace(/,$/, '').trim(); })
+      .filter(Boolean);
   }
-  function isSnake(s) { return /^[a-z_][a-z0-9_]*$/.test(s); }
 
   function topBlocks(state) {
     var out = [];
@@ -71,130 +65,206 @@
     }
     return out;
   }
-  function inp(node, name) {
-    var i = node && node.inputs && node.inputs[name];
-    return i ? (i.block || i.shadow) : null;
+  function chainNodes(node) {
+    var out = [], seen = new Set();
+    while (node && !seen.has(node)) {
+      seen.add(node); out.push(node);
+      node = node.next && node.next.block;
+    }
+    return out;
   }
-  /** 深度遍历所有块（含 value / statement / next），用于校验。 */
   function allBlocks(state) {
     var out = [], seen = new Set();
     function walk(n) {
       if (!n || typeof n !== 'object' || seen.has(n)) return;
-      seen.add(n);
-      out.push(n);
-      if (n.inputs) {
-        Object.keys(n.inputs).forEach(function (k) {
-          var v = n.inputs[k];
-          walk(v && (v.block || v.shadow));
-        });
-      }
+      seen.add(n); out.push(n);
+      if (n.inputs) Object.keys(n.inputs).forEach(function (k) {
+        var v = n.inputs[k]; walk(v && (v.block || v.shadow));
+      });
       walk(n.next && n.next.block);
     }
-    (state && state.blocks && state.blocks.blocks || []).forEach(walk);
+    ((state && state.blocks && state.blocks.blocks) || []).forEach(walk);
     return out;
+  }
+  function inp(node, name) {
+    var i = node && node.inputs && node.inputs[name];
+    return i ? (i.block || i.shadow) : null;
+  }
+  function L(ind, s) { return ind + s; }
+
+  function newCtx() {
+    return {
+      errors: [], warnings: [], hints: {},
+      vars: {}, currentRet: 'none', inLoop: false, implName: '',
+      structs: {}, seenNames: {}, mains: 0,
+      counts: { mains: 0, fns: 0, structs: 0, impls: 0, methods: 0 }
+    };
+  }
+
+  /* ── 类型辅助：只做「保证能编译」的最小检查 ─────────────────── */
+
+  function asType(v, target, ctx, label) {
+    if (target === 'auto' || target === '?' || v.t === '?') return v.s;
+    if (v.t === target) return v.s;
+    if (target === 'f64' && NUMERIC[v.t]) return '((' + v.s + ') as f64)';
+    if (target === 'i32' && NUMERIC[v.t]) return '((' + v.s + ') as i32)';
+    if (target === 'String' && v.t === 'String') return v.s;
+    if (target === 'Vec<f64>' && v.t === 'Vec<f64>') return v.s;
+    ctx.errors.push(label + '：需要 ' + target + '，实际 ' + (v.t === '?' ? '未知' : v.t));
+    return v.s;
+  }
+  function numericPair(a, b, ctx, label) {
+    [a, b].forEach(function (v) {
+      if (!NUMERIC[v.t] && v.t !== '?') {
+        ctx.errors.push(label + ' 的操作数不是数字（' + v.t + '）');
+      }
+    });
+    var as = a.s, bs = b.s, ta = a.t, tb = b.t;
+    if (NUMERIC[ta] && NUMERIC[tb] && (ta === 'f64') !== (tb === 'f64')) {
+      if (ta !== 'f64') { as = '((' + as + ') as f64)'; ta = 'f64'; }
+      else { bs = '((' + bs + ') as f64)'; tb = 'f64'; }
+    }
+    var t = (ta === 'f64' || tb === 'f64') ? 'f64'
+      : (NUMERIC[ta] && NUMERIC[tb] ? ta : '?');
+    return { a: as, b: bs, t: t };
+  }
+  function boolish(v, ctx, label) {
+    if (v.t !== 'bool' && v.t !== '?') {
+      ctx.errors.push(label + ' 需要 bool，实际 ' + v.t);
+    }
+    return v.s;
   }
 
   /* ── 表达式 ─────────────────────────────────────────────────── */
 
-  function valueOf(node, ctx) {
+  function val(node, ctx) {
     if (!node) {
-      ctx.warnings.push('有一个空的表达式输入，已按 0.0 处理');
-      return '0f32';
+      ctx.warnings.push('有空的表达式输入，已按 0.0f64 处理');
+      return { s: '0.0f64', t: 'f64' };
     }
     var f = node.fields || {};
     switch (node.type) {
-      case 'gl_number':
-        return num(f.NUM);
+      case 'rs_number': return { s: num(f.NUM), t: 'f64' };
+      case 'rs_int':    return { s: intOf(f.NUM, 0) + 'i32', t: 'i32' };
+      case 'rs_bool':   return { s: sv(f, 'BOOL', 'TRUE') === 'FALSE' ? 'false' : 'true', t: 'bool' };
+      case 'rs_text':   return { s: 'String::from(' + rs(raw(f, 'TEXT', '')) + ')', t: 'String' };
 
-      case 'gl_var': {
-        var k = sv(f, 'KEY', '');
-        if (!isSnake(k)) ctx.errors.push('变量 key 非法：' + rs(k));
-        return 'w.var(' + rs(k) + ')';
-      }
-      case 'gl_stock': {
-        var it = sv(f, 'ITEM', '');
-        if (!isSnake(it)) ctx.errors.push('物品 id 非法：' + rs(it));
-        return 'w.get(' + rs(it) + ')';
-      }
-      case 'gl_world': {
-        var fld = sv(f, 'FIELD', 'day');
-        if (fld === 'day') return '(w.day as f32)';
-        if (fld === 'seed') return '(w.seed as f32)';
-        if (fld === 'errors') return '(w.invariant_errors.len() as f32)';
-        if (fld === 'battery') return 'w.var("battery_kwh")';
-        return 'w.var("weather_coeff")';
-      }
-      case 'gl_sensor': {
-        var s = snake(sv(f, 'SENSOR', 'sensor'));
-        if (!ctx.hints.sensor) {
-          ctx.hints.sensor = true;
-          ctx.warnings.push('传感器值读的是 w.var("sensor_x")；P2 实现 §16 传感器后由引擎写入');
+      case 'rs_var': {
+        var k = sv(f, 'NAME', '');
+        if (!isIdent(k)) ctx.errors.push('变量名非法：' + rs(k));
+        var d = ctx.vars[k];
+        if (!d) {
+          ctx.warnings.push('变量 ' + k + ' 可能未声明，生成的代码需自行确认');
+          return { s: k, t: '?' };
         }
-        return 'w.var(' + rs('sensor_' + s) + ')';
+        return { s: k, t: d.t || '?' };
       }
-      case 'gl_hash': {
-        var tag = sv(f, 'TAG', '');
-        var n = Math.max(1, intOf(f.N, 100));
-        if (!tag) ctx.warnings.push('确定性随机缺少 TAG，已用 "default"');
-        ctx.refs.hash = true;
-        ctx.hints.hash = true;
-        return '(hash64(w.seed, w.day, id64(' + rs(tag || 'default') + '), 0) % ' + n + 'u64) as f32';
-      }
-      case 'gl_compare': {
-        var a = valueOf(inp(node, 'A'), ctx);
-        var b = valueOf(inp(node, 'B'), ctx);
-        var op = sv(f, 'OP', 'LT');
-        if (op === 'EQ' || op === 'NEQ') {
-          ctx.hints.floatEq = true;
-          return '((' + a + ') - (' + b + ')).abs() ' +
-            (op === 'EQ' ? '<' : '>=') + ' 1e-4f32';
-        }
-        var ops = { LT: '<', LE: '<=', GT: '>', GE: '>=' };
-        return '((' + a + ') ' + (ops[op] || '<') + ' (' + b + '))';
-      }
-      case 'gl_logic': {
-        var la = valueOf(inp(node, 'A'), ctx);
-        var lb = valueOf(inp(node, 'B'), ctx);
-        return '((' + la + ') ' + (sv(f, 'OP', 'AND') === 'OR' ? '||' : '&&') + ' (' + lb + '))';
-      }
-      case 'gl_not':
-        return '(!(' + valueOf(inp(node, 'A'), ctx) + '))';
 
-      case 'gl_arith': {
-        var x = valueOf(inp(node, 'A'), ctx);
-        var y = valueOf(inp(node, 'B'), ctx);
-        var o = sv(f, 'OP', 'ADD');
-        if (o === 'DIV') {
-          ctx.hints.div = true;
-          return '((' + x + ') / ((' + y + ').max(f32::EPSILON)))';
-        }
-        var map = { ADD: '+', SUB: '-', MUL: '*' };
-        return '((' + x + ') ' + (map[o] || '+') + ' (' + y + '))';
+      case 'rs_arith': {
+        var a = val(inp(node, 'A'), ctx), b = val(inp(node, 'B'), ctx);
+        var p = numericPair(a, b, ctx, '四则运算');
+        var ops = { ADD: '+', SUB: '-', MUL: '*', DIV: '/', REM: '%' };
+        var op = sv(f, 'OP', 'ADD');
+        return { s: '((' + p.a + ') ' + (ops[op] || '+') + ' (' + p.b + '))', t: p.t };
       }
+
+      case 'rs_compare': {
+        var ca = val(inp(node, 'A'), ctx), cb = val(inp(node, 'B'), ctx);
+        var cop = sv(f, 'OP', 'LT');
+        var eq = (cop === 'EQ' || cop === 'NEQ');
+        if (eq) {
+          if (ca.t !== '?' && cb.t !== '?' && ca.t !== cb.t && !(NUMERIC[ca.t] && NUMERIC[cb.t])) {
+            ctx.errors.push('相等比较两侧类型不同：' + ca.t + ' vs ' + cb.t);
+          }
+          if (NUMERIC[ca.t] && NUMERIC[cb.t] && ca.t !== cb.t) {
+            if (ca.t !== 'f64') { ca.s = '((' + ca.s + ') as f64)'; ca.t = 'f64'; }
+            else { cb.s = '((' + cb.s + ') as f64)'; cb.t = 'f64'; }
+          }
+        } else {
+          [ca, cb].forEach(function (v) {
+            if (!NUMERIC[v.t] && v.t !== '?') ctx.errors.push('大小比较的操作数不是数字（' + v.t + '）');
+          });
+          if (NUMERIC[ca.t] && NUMERIC[cb.t] && ca.t !== cb.t) {
+            if (ca.t !== 'f64') { ca.s = '((' + ca.s + ') as f64)'; ca.t = 'f64'; }
+            else { cb.s = '((' + cb.s + ') as f64)'; cb.t = 'f64'; }
+          }
+        }
+        var cops = { LT: '<', LE: '<=', GT: '>', GE: '>=', EQ: '==', NEQ: '!=' };
+        return { s: '((' + ca.s + ') ' + (cops[cop] || '<') + ' (' + cb.s + '))', t: 'bool' };
+      }
+
+      case 'rs_logic': {
+        var la = val(inp(node, 'A'), ctx), lb = val(inp(node, 'B'), ctx);
+        var ls = boolish(la, ctx, '逻辑运算左侧'), lsb = boolish(lb, ctx, '逻辑运算右侧');
+        return { s: '((' + ls + ') ' + (sv(f, 'OP', 'AND') === 'OR' ? '||' : '&&') + ' (' + lsb + '))', t: 'bool' };
+      }
+      case 'rs_not':
+        return { s: '(!(' + boolish(val(inp(node, 'A'), ctx), ctx, '逻辑非') + '))', t: 'bool' };
+
+      case 'rs_cast': {
+        var cv = val(inp(node, 'VALUE'), ctx);
+        var to = sv(f, 'TO', 'f64');
+        if (cv.t === 'String' || cv.t === 'bool' || /^Vec/.test(cv.t)) {
+          ctx.errors.push('不能把 ' + cv.t + ' 用 as 转成 ' + to);
+        }
+        return { s: '((' + cv.s + ') as ' + to + ')', t: to };
+      }
+
+      case 'rs_call_expr': {
+        var cn = sv(f, 'NAME', '');
+        if (!isPath(cn)) ctx.errors.push('调用名非法：' + rs(cn));
+        return { s: cn + '(' + raw(f, 'ARGS', '').trim() + ')', t: '?' };
+      }
+
+      case 'rs_vec': {
+        var t = sv(f, 'TYPE', 'f64');
+        var items = raw(f, 'ITEMS', '').trim();
+        if (!items) return { s: 'Vec::<' + t + '>::new()', t: 'Vec<' + t + '>' };
+        return { s: 'vec![' + items + ']', t: 'Vec<' + t + '>' };
+      }
+
+      case 'rs_struct_lit': {
+        var sn = sv(f, 'NAME', '');
+        if (!isIdent(sn)) ctx.errors.push('结构体名非法：' + rs(sn));
+        if (!ctx.structs[sn]) ctx.warnings.push('结构体 ' + sn + ' 未在本工作区定义，编译前请确认');
+        return { s: sn + ' { ' + splitFields(raw(f, 'FIELDS', '')).join(', ') + ' }', t: sn };
+      }
+
+      case 'rs_format': {
+        var fmt = raw(f, 'FMT', ''), args = raw(f, 'ARGS', '').trim();
+        if (/\{/.test(fmt) && !args) {
+          ctx.warnings.push('format! 模板里有 {} 但参数为空，生成的代码可能编译失败');
+        }
+        return { s: 'format!(' + rs(fmt) + (args ? ', ' + args : '') + ')', t: 'String' };
+      }
+
+      case 'rs_len': {
+        var lv = val(inp(node, 'VALUE'), ctx);
+        if (lv.t !== '?' && lv.t !== 'String' && !/^Vec/.test(lv.t)) {
+          ctx.errors.push('.len() 的操作数应是 Vec / String，实际 ' + lv.t);
+        }
+        return { s: '((' + lv.s + ').len() as f64)', t: 'f64' };
+      }
+
       default:
-        ctx.warnings.push('未知的值积木 ' + node.type + '，已按 0.0 处理');
-        return '0f32';
+        ctx.warnings.push('未知的值积木 ' + node.type + '，已按 0.0f64 处理');
+        return { s: '0.0f64', t: 'f64' };
     }
   }
 
   /* ── 语句 ───────────────────────────────────────────────────── */
 
   function stmtChain(node, ctx, ind) {
-    var lines = [], seen = new Set();
-    while (node && !seen.has(node)) {
-      seen.add(node);
-      lines = lines.concat(stmtOf(node, ctx, ind));
-      node = node.next && node.next.block;
-    }
+    var lines = [];
+    chainNodes(node).forEach(function (n) { lines = lines.concat(stmt(n, ctx, ind)); });
     return lines;
   }
-  function L(ind, s) { return ind + s; }
 
-  function stmtOf(node, ctx, ind) {
+  function stmt(node, ctx, ind) {
     var f = node.fields || {};
     switch (node.type) {
-      case 'gl_if': {
-        var cond = valueOf(inp(node, 'COND'), ctx);
+      case 'rs_if': {
+        var cond = boolish(val(inp(node, 'COND'), ctx), ctx, 'if 条件');
         var out = [L(ind, 'if ' + cond + ' {')];
         out = out.concat(stmtChain(inp(node, 'DO'), ctx, ind + '    '));
         var els = inp(node, 'ELSE');
@@ -205,314 +275,350 @@
         out.push(L(ind, '}'));
         return out;
       }
-      case 'gl_repeat': {
-        var n = Math.max(1, Math.min(TICK_BUDGET, intOf(f.N, 1)));
-        ctx.budgetUsed += n;
+
+      case 'rs_for': {
+        var v = sv(f, 'VAR', 'i');
+        if (!isIdent(v)) ctx.errors.push('循环变量非法：' + rs(v));
+        var s = intOf(f.START, 0), e = intOf(f.END, 10), step = Math.max(1, intOf(f.STEP, 1));
+        if (s >= e) ctx.warnings.push('for 区间 ' + s + '..' + e + ' 为空，循环体不会执行');
+        var range = step > 1 ? '(' + s + '..' + e + ').step_by(' + step + ')' : s + '..' + e;
+        ctx.vars[v] = { t: 'i32', mut: false };
         var prev = ctx.inLoop; ctx.inLoop = true;
-        var out = [L(ind, 'for _ in 0..' + n + ' {')];
-        out = out.concat(stmtChain(inp(node, 'DO'), ctx, ind + '    '));
-        out.push(L(ind, '}'));
+        var out = [L(ind, 'for ' + v + ' in ' + range + ' {')]
+          .concat(stmtChain(inp(node, 'DO'), ctx, ind + '    '), [L(ind, '}')]);
         ctx.inLoop = prev;
         return out;
       }
-      case 'gl_while': {
-        var c = valueOf(inp(node, 'COND'), ctx);
-        var bv = 'gl_budget_' + (++ctx.counter);
-        ctx.hints.whileBudget = true;
-        ctx.budgetUsed += TICK_BUDGET;
+
+      case 'rs_for_each': {
+        var fv = sv(f, 'VAR', 'x');
+        if (!isIdent(fv)) ctx.errors.push('循环变量非法：' + rs(fv));
+        var it = val(inp(node, 'ITER'), ctx);
+        if (it.t !== '?' && !/^Vec/.test(it.t)) {
+          ctx.errors.push('for ... in 需要可迭代值（Vec），实际 ' + it.t);
+        }
+        ctx.vars[fv] = { t: '?', mut: false };
         var prev2 = ctx.inLoop; ctx.inLoop = true;
-        var out2 = [
-          L(ind, 'let mut ' + bv + ': u32 = ' + TICK_BUDGET + ';'),
-          L(ind, 'while ' + c + ' && ' + bv + ' > 0 {'),
-          L(ind + '    ', bv + ' -= 1;')
-        ];
-        out2 = out2.concat(stmtChain(inp(node, 'DO'), ctx, ind + '    '));
-        out2.push(L(ind, '}'));
+        var out2 = [L(ind, 'for ' + fv + ' in ' + it.s + ' {')]
+          .concat(stmtChain(inp(node, 'DO'), ctx, ind + '    '), [L(ind, '}')]);
         ctx.inLoop = prev2;
         return out2;
       }
-      case 'gl_set_var': {
-        var k = sv(f, 'KEY', '');
-        if (!isSnake(k)) ctx.errors.push('变量 key 非法：' + rs(k));
-        var v = valueOf(inp(node, 'VALUE'), ctx);
-        var mode = sv(f, 'MODE', 'set');
-        var expr = {
-          set: v,
-          add: 'w.var(' + rs(k) + ') + ' + v,
-          sub: 'w.var(' + rs(k) + ') - ' + v,
-          mul: 'w.var(' + rs(k) + ') * ' + v
-        }[mode] || v;
-        return [L(ind, 'w.set_var(' + rs(k) + ', ' + expr + ');')];
+
+      case 'rs_while': {
+        var wc = boolish(val(inp(node, 'COND'), ctx), ctx, 'while 条件');
+        var prev3 = ctx.inLoop; ctx.inLoop = true;
+        var out3 = [L(ind, 'while ' + wc + ' {')]
+          .concat(stmtChain(inp(node, 'DO'), ctx, ind + '    '), [L(ind, '}')]);
+        ctx.inLoop = prev3;
+        return out3;
       }
-      case 'gl_set_stock': {
-        var it = sv(f, 'ITEM', '');
-        if (!isSnake(it)) ctx.errors.push('物品 id 非法：' + rs(it));
-        ctx.refs.command = true;
-        return [L(ind, 'let _ = w.execute(Command::Set { item: ' + rs(it) +
-          '.into(), kg: ' + valueOf(inp(node, 'KG'), ctx) + ' });')];
-      }
-      case 'gl_produce': {
-        var r = sv(f, 'RECIPE', '');
-        if (!isSnake(r)) ctx.errors.push('配方 id 非法：' + rs(r));
-        var times = Math.max(1, Math.min(1000, intOf(f.TIMES, 1)));
-        ctx.refs.command = true;
-        return [
-          L(ind, 'if let Ok(eff) = w.execute(Command::Produce { recipe: ' + rs(r) +
-            '.into(), times: ' + times + ' }) {'),
-          L(ind + '    ', 'log.extend(eff.log);'),
-          L(ind, '} else {'),
-          L(ind + '    ', 'log.push(' + rs('缺料或未知配方: ' + r) + '.to_string());'),
-          L(ind, '}')
-        ];
-      }
-      case 'gl_robot': {
-        var op = sv(f, 'OP', 'move_to');
-        var target = sv(f, 'TARGET', '');
-        var arg = sv(f, 'ARG', '');
-        ctx.hints.robot = true;
-        return [
-          L(ind, '// TODO(P2 §16): w.robot_' + snake(op) + '(' + rs(target) + ')'),
-          L(ind, 'log.push(format!("d{} robot ' + fmtText(op) + ' -> ' +
-            fmtText(target) + (arg ? ' ' + fmtText(arg) : '') + '", w.day));')
-        ];
-      }
-      case 'gl_log':
-        return [L(ind, 'log.push(format!("d{} ' +
-          fmtText(sv(f, 'MSG', '')) + '", w.day));')];
-      case 'gl_comment':
-        return [L(ind, '// ' + String(sv(f, 'TEXT', '')).replace(/\r?\n/g, ' '))];
-      case 'gl_break':
-        if (!ctx.inLoop) ctx.warnings.push('有一个「跳出循环」不在循环体内，生成的 break 会编译失败');
+
+      case 'rs_break':
+        if (!ctx.inLoop) ctx.errors.push('break; 在循环外，Rust 会编译失败');
         return [L(ind, 'break;')];
+      case 'rs_continue':
+        if (!ctx.inLoop) ctx.errors.push('continue; 在循环外，Rust 会编译失败');
+        return [L(ind, 'continue;')];
+
+      case 'rs_return': {
+        var rv = inp(node, 'VALUE');
+        if (ctx.currentRet !== 'none' && !rv) {
+          ctx.errors.push('函数声明了返回值 ' + ctx.currentRet + '，return 必须带一个值');
+        }
+        if (rv) {
+          var v = val(rv, ctx);
+          if (ctx.currentRet === 'none') {
+            ctx.errors.push('无返回值的函数里 return 不能带值');
+            return [L(ind, 'return ' + v.s + ';')];
+          }
+          return [L(ind, 'return ' + asType(v, ctx.currentRet, ctx, 'return') + ';')];
+        }
+        return [L(ind, 'return;')];
+      }
+
+      case 'rs_let': {
+        var ln = sv(f, 'NAME', '');
+        if (!isIdent(ln)) ctx.errors.push('变量名非法：' + rs(ln));
+        var isMut = truthy(f.MUT);
+        var target = sv(f, 'TYPE', 'auto');
+        var lv = val(inp(node, 'VALUE'), ctx);
+        var code = asType(lv, target, ctx, 'let ' + ln);
+        ctx.vars[ln] = { t: target === 'auto' ? lv.t : target, mut: isMut };
+        return [L(ind, 'let ' + (isMut ? 'mut ' : '') + ln +
+          (target === 'auto' ? '' : ': ' + target) + ' = ' + code + ';')];
+      }
+
+      case 'rs_assign': {
+        var an = sv(f, 'NAME', '');
+        if (!isPath(an)) ctx.errors.push('赋值目标非法：' + rs(an));
+        var decl = an.indexOf('.') >= 0 ? null : ctx.vars[an];
+        if (an.indexOf('.') < 0 && !decl) ctx.errors.push('变量 ' + an + ' 未声明');
+        if (decl && !decl.mut) ctx.errors.push('变量 ' + an + ' 声明时没勾 mut，不能重新赋值');
+        var av = val(inp(node, 'VALUE'), ctx);
+        var acode = decl ? asType(av, decl.t, ctx, '赋值 ' + an) : av.s;
+        var aop = { set: '=', add: '+=', sub: '-=', mul: '*=', div: '/=' }[sv(f, 'OP', 'set')] || '=';
+        return [L(ind, an + ' ' + aop + ' ' + acode + ';')];
+      }
+
+      case 'rs_print': {
+        var label = raw(f, 'LABEL', '');
+        var pv = inp(node, 'VALUE');
+        if (!pv) return [L(ind, 'println!(' + rs(label) + ');')];
+        var v = val(pv, ctx);
+        return [L(ind, label
+          ? 'println!("{} {:?}", ' + rs(label) + ', ' + v.s + ');'
+          : 'println!("{:?}", ' + v.s + ');')];
+      }
+
+      case 'rs_assert':
+        return [L(ind, 'assert!(' + boolish(val(inp(node, 'COND'), ctx), ctx, 'assert!') + ');')];
+
+      case 'rs_call': {
+        var cn2 = sv(f, 'NAME', '');
+        if (!isPath(cn2)) ctx.errors.push('调用名非法：' + rs(cn2));
+        return [L(ind, cn2 + '(' + raw(f, 'ARGS', '').trim() + ');')];
+      }
+
+      case 'rs_comment':
+        return [L(ind, '// ' + raw(f, 'TEXT', '').replace(/\r?\n/g, ' '))];
+
       default:
         ctx.warnings.push('未知的语句积木 ' + node.type + '，已跳过');
         return [];
     }
   }
 
-  /* ── 顶层结构 ───────────────────────────────────────────────── */
+  /* ── 顶层 item ──────────────────────────────────────────────── */
 
-  function topOf(node, ctx) {
+  function parseParams(text, ctx) {
+    String(text || '').split(',').forEach(function (part) {
+      var p = part.trim();
+      if (!p) return;
+      var m = p.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.+)$/);
+      if (!m) { ctx.errors.push('参数格式应为 name: type —— ' + rs(p)); return; }
+      ctx.vars[m[1]] = { t: m[2].trim(), mut: false };
+    });
+  }
+  function withScope(ctx, ret, implName, paramsText, fn) {
+    var saved = { vars: ctx.vars, ret: ctx.currentRet, loop: ctx.inLoop, impl: ctx.implName };
+    ctx.vars = Object.create(null);
+    ctx.currentRet = ret;
+    ctx.inLoop = false;
+    ctx.implName = implName || '';
+    if (implName) ctx.vars.self = { t: implName, mut: true };
+    parseParams(paramsText, ctx);
+    var out = fn();
+    ctx.vars = saved.vars; ctx.currentRet = saved.ret;
+    ctx.inLoop = saved.loop; ctx.implName = saved.impl;
+    return out;
+  }
+  function defaultVal(ret) {
+    return { f64: '0.0f64', i32: '0i32', bool: 'false',
+             String: 'String::new()', 'Vec<f64>': 'Vec::new()' }[ret] || '()';
+  }
+  function fnBody(node, ctx, ind, ret, implName, paramsText) {
+    return withScope(ctx, ret, implName, paramsText, function () {
+      var lines = stmtChain(inp(node, 'DO'), ctx, ind + '    ');
+      if (ret !== 'none') lines.push(L(ind + '    ', defaultVal(ret)));
+      return lines;
+    });
+  }
+
+  function itemOf(node, ctx, ind) {
     var f = node.fields || {};
     switch (node.type) {
-      case 'gl_system': {
+      case 'rs_main': {
+        ctx.counts.mains++;
+        var body = fnBody(node, ctx, ind, 'none', '', '');
+        return { kind: 'main', name: '__main', lines: [L(ind, 'fn main() {')].concat(body, [L(ind, '}')]) };
+      }
+      case 'rs_fn': {
         var name = sv(f, 'NAME', '');
-        var id = snake(name);
-        var st = pascal(name);
-        var pr = Math.max(0, intOf(f.PRIORITY, 40));
-        if (!isSnake(id)) ctx.errors.push('系统名非法：' + rs(name));
-        ctx.refs.daySystem = true;
-        var out = [
-          'pub struct ' + st + ';',
-          'impl DaySystem for ' + st + ' {',
-          '    fn id(&self) -> &str { ' + rs(id) + ' }',
-          '    fn priority(&self) -> u32 { ' + pr + ' }',
-          '    fn tick(&mut self, w: &mut World) -> Vec<String> {',
-          '        let _ = &w;',
-          '        let mut log: Vec<String> = Vec::new();'
-        ];
-        out = out.concat(stmtChain(inp(node, 'DO'), ctx, '        '));
-        out = out.concat([
-          '        log',
-          '    }',
-          '}',
-          '// main.rs::build_world(): w.add_system(Box::new(systems::' + st + '));'
-        ]);
-        return out;
+        if (!isIdent(name)) ctx.errors.push('函数名非法：' + rs(name));
+        var params = raw(f, 'PARAMS', '').trim();
+        var ret = sv(f, 'RET', 'none');
+        ctx.counts.fns++;
+        var sig = 'fn ' + name + '(' + params + ')' + (ret !== 'none' ? ' -> ' + ret : '');
+        return { kind: 'fn', name: name,
+          lines: [L(ind, sig + ' {')].concat(fnBody(node, ctx, ind, ret, '', params), [L(ind, '}')]) };
       }
-      case 'gl_program': {
-        var fn = snake(sv(f, 'NAME', ''));
-        var budget = Math.max(1, Math.min(TICK_BUDGET, intOf(f.BUDGET, 64)));
-        if (!isSnake(fn)) ctx.errors.push('程序名非法：' + rs(sv(f, 'NAME', '')));
-        var out = [
-          'pub fn ' + fn + '(w: &mut World) -> Vec<String> {',
-          '    let _ = &w;',
-          '    let mut log: Vec<String> = Vec::new();',
-          '    // §16 沙箱：单次调用最多 ' + budget + ' 条顶层指令，超出即提前返回',
-          '    let mut __ops: u32 = 0;'
-        ];
-        var chain = inp(node, 'DO');
-        var seen = new Set();
-        while (chain && !seen.has(chain)) {
-          seen.add(chain);
-          out.push('    if __ops >= ' + budget + 'u32 {');
-          out.push('        log.push(' + rs('操作预算耗尽') + '.to_string());');
-          out.push('        return log;');
-          out.push('    }');
-          out.push('    __ops += 1;');
-          out = out.concat(stmtOf(chain, ctx, '    '));
-          chain = chain.next && chain.next.block;
+      case 'rs_struct': {
+        var sname = sv(f, 'NAME', '');
+        if (!isIdent(sname)) ctx.errors.push('结构体名非法：' + rs(sname));
+        if (!/^[A-Z]/.test(sname)) ctx.warnings.push('Rust 约定类型名用 PascalCase：' + sname);
+        ctx.counts.structs++;
+        var fields = splitFields(raw(f, 'FIELDS', ''));
+        fields.forEach(function (fd) {
+          if (fd.indexOf(':') < 0) ctx.errors.push('结构体字段应为 name: type —— ' + rs(fd));
+        });
+        var out = [L(ind, '#[derive(Debug, Clone)]'), L(ind, 'struct ' + sname + ' {')];
+        fields.forEach(function (fd, i) {
+          out.push(L(ind + '    ', fd + (i < fields.length - 1 ? ',' : '')));
+        });
+        out.push(L(ind, '}'));
+        return { kind: 'struct', name: sname, lines: out };
+      }
+      case 'rs_impl': {
+        var iname = sv(f, 'NAME', '');
+        if (!isIdent(iname)) ctx.errors.push('impl 目标非法：' + rs(iname));
+        if (!ctx.structs[iname]) {
+          ctx.warnings.push('impl ' + iname + ' 对应的 struct 未在本工作区定义，编译前请确认');
         }
-        out = out.concat(['    log', '}']);
-        return out;
-      }
-      case 'gl_check': {
-        var cn = sv(f, 'NAME', '');
-        if (!cn) ctx.errors.push('自检项名为空');
-        var out2 = [
-          'suite.add(' + rs(cn) + ', |w| {',
-          '    let _ = &w;',
-          '    let mut log: Vec<String> = Vec::new();'
-        ];
-        out2 = out2.concat(stmtChain(inp(node, 'DO'), ctx, '    '));
-        out2 = out2.concat([
-          '    drop(log);',
-          '    Ok(())',
-          '});'
-        ]);
-        return out2;
+        ctx.counts.impls++;
+        var nodes = chainNodes(inp(node, 'DO'));
+        nodes.forEach(function (m) {
+          if (m.type !== 'rs_method') ctx.errors.push('impl 里只能放「方法」积木，发现 ' + m.type);
+        });
+        var lines = [L(ind, 'impl ' + iname + ' {')];
+        var seenM = {};
+        nodes.filter(function (m) { return m.type === 'rs_method'; }).forEach(function (m) {
+          var mf = m.fields || {};
+          var mname = sv(mf, 'NAME', '');
+          if (!isIdent(mname)) ctx.errors.push('方法名非法：' + rs(mname));
+          if (seenM[mname]) ctx.errors.push('impl ' + iname + ' 里方法名重复：' + mname);
+          seenM[mname] = 1;
+          ctx.counts.methods++;
+          var recv = sv(mf, 'RECEIVER', 'ref') === 'mutref' ? '&mut self' : '&self';
+          var extra = raw(mf, 'EXTRA', '').trim();
+          var mret = sv(mf, 'RET', 'none');
+          var msig = 'fn ' + mname + '(' + recv + (extra ? ', ' + extra : '') + ')' +
+            (mret !== 'none' ? ' -> ' + mret : '');
+          lines.push(L(ind + '    ', msig + ' {'));
+          lines = lines.concat(fnBody(m, ctx, ind + '    ', mret, iname, extra));
+          lines.push(L(ind + '    ', '}'));
+        });
+        lines.push(L(ind, '}'));
+        return { kind: 'impl', name: iname, lines: lines };
       }
       default:
+        ctx.errors.push('顶层积木 ' + node.type + ' 不能直接放在最外层，请放进 fn main / fn / impl 的 DO 槽');
         return null;
     }
   }
 
-  function newCtx() {
-    return {
-      errors: [], warnings: [], hints: {}, refs: {},
-      counter: 0, inLoop: false, budgetUsed: 0
-    };
+  /* ── 组装 ───────────────────────────────────────────────────── */
+
+  function build(state, ctx) {
+    var tops = topBlocks(state);
+
+    // 预扫描：收集 struct 名，供 struct 字面量 / impl 校验
+    tops.forEach(function (b) {
+      if (b.type === 'rs_struct') {
+        var n = sv(b.fields || {}, 'NAME', '');
+        if (n) ctx.structs[n] = 1;
+      }
+    });
+
+    var items = [];
+    tops.forEach(function (b) {
+      var it = itemOf(b, ctx, '');
+      if (!it) return;
+      items.push(it);
+      if (b.type === 'rs_main') {
+        ctx.mains++;
+        if (ctx.mains > 1) ctx.errors.push('fn main() 只能有一个');
+      } else if (b.type === 'rs_fn' || b.type === 'rs_struct') {
+        var key = b.type + ':' + it.name;
+        if (ctx.seenNames[key]) ctx.errors.push('顶层名称重复：' + it.name);
+        ctx.seenNames[key] = 1;
+      }
+    });
+
+    var order = { struct: 0, impl: 1, fn: 2, main: 3 };
+    items.sort(function (a, b) { return order[a.kind] - order[b.kind]; });
+
+    var head = [
+      '// ===============================================================',
+      '// FAR SHORE Logic Studio — 生成的【普通 Rust】源码',
+      '// 仅用标准库：不依赖 far-shore 引擎、不依赖任何外部 crate',
+      '// 编译： rustc --edition 2021 generated.rs -o generated',
+      '// 运行： ./generated   （Windows: generated.exe）',
+      '// ===============================================================',
+      '#![allow(dead_code, unused_variables, unused_mut, unreachable_code, unused_parens, unused_assignments)]',
+      ''
+    ];
+    var sections = items.map(function (it) { return it.lines.join('\n'); });
+    if (!ctx.mains) {
+      ctx.warnings.push('工作区没有 fn main()，已自动补一个空入口，保证 rustc 直接可编译');
+      sections.push('fn main() {}');
+    }
+    var rust = head.concat(sections.length ? [sections.join('\n\n')] : [], ['']).join('\n');
+    return { rust: rust, counts: ctx.counts };
   }
 
   function generate(state) {
     var ctx = newCtx();
-    var tops = topBlocks(state);
-    var counts = { systems: 0, programs: 0, checks: 0 };
-    var sections = [];
-
-    tops.forEach(function (b) {
-      var out = topOf(b, ctx);
-      if (out === null) return;
-      if (b.type === 'gl_system') counts.systems++;
-      if (b.type === 'gl_program') counts.programs++;
-      if (b.type === 'gl_check') counts.checks++;
-      sections.push(out.join('\n'));
-    });
-
-    // 按实际引用生成 use 行，避免 unused import 警告
-    var names = ['World'];
-    if (ctx.refs.command) names.push('Command');
-    if (ctx.refs.hash) names.push('hash64', 'id64');
-    var uses = ['use crate::engine::{' + names.join(', ') + '};'];
-    if (ctx.refs.daySystem) uses.push('use crate::systems::DaySystem;');
-
-    var head = [
-      '// ===============================================================',
-      '// FAR SHORE Logic Studio — 生成的 Rust 游戏逻辑',
-      '// 目标：far-shore / far-shore-framework-demo（§22 确定性引擎约束）',
-      '// ===============================================================',
-      '//',
-      '// 放置位置：',
-      '//   · DaySystem / pub fn  -> src/systems.rs',
-      '//   · w.add_system(...)   -> main.rs::build_world()（见各段末尾注释）',
-      '//   · suite.add(...)      -> main.rs::run_selftest()',
-      '//',
-      '// 确定性：不使用外部随机源、系统时间或 IO；随机一律 hash64(seed, day, id, seq)。',
-      '// 所有状态变更走 Command 单一写入口；不变式由 World::assert_invariants 检查。',
-      '// 生成结果可复现：同一份积木状态永远得到同一份源码。',
-      '// ===============================================================',
-      ''
-    ].concat(uses, ['']);
-
-    var rust = head.concat(
-      sections.length ? sections : ['// （拖入「每日系统 / 机器人程序 / 自检项」后，这里会生成 Rust 代码）'],
-      ['']
-    ).join('\n');
-
-    return {
-      rust: rust,
-      report: validate(state, ctx),
-      counts: counts,
-      budgetUsed: ctx.budgetUsed
-    };
+    var b = build(state, ctx);
+    return { rust: b.rust, report: validate(state, ctx), counts: b.counts };
   }
 
-  /** 校验：把「生成能编译的 Rust」和「守住 §22 / §16 约束」前置。 */
+  /** 校验：既不依赖浏览器，也能独立调用（会先跑一次生成以收集上下文）。 */
   function validate(state, genCtx) {
-    var ctx = genCtx || newCtx();
+    var ctx = genCtx;
+    if (!ctx) { ctx = newCtx(); build(state, ctx); }
+
     var errors = ctx.errors.slice(), warnings = ctx.warnings.slice();
     var blocks = allBlocks(state);
     var tops = topBlocks(state);
-    var counts = { systems: 0, programs: 0, checks: 0, statements: 0, values: 0 };
+    var counts = {
+      mains: 0, fns: 0, structs: 0, impls: 0, methods: 0,
+      statements: 0, values: 0
+    };
 
-    var topTypes = { gl_system: 1, gl_program: 1, gl_check: 1 };
-    var entry = 0;
     tops.forEach(function (b) {
-      if (topTypes[b.type]) {
-        entry++;
-        if (b.type === 'gl_system') counts.systems++;
-        if (b.type === 'gl_program') counts.programs++;
-        if (b.type === 'gl_check') counts.checks++;
-      } else {
-        warnings.push('顶层有一个游离的「' + b.type + '」积木，请放进某个入口的 DO 槽里');
+      if (ITEM_RE.test(b.type)) {
+        if (b.type === 'rs_main') counts.mains++;
+        if (b.type === 'rs_fn') counts.fns++;
+        if (b.type === 'rs_struct') counts.structs++;
+        if (b.type === 'rs_impl') counts.impls++;
       }
     });
-    if (!entry) errors.push('至少需要一个入口积木（每日系统 / 机器人程序 / 自检项）');
-
     blocks.forEach(function (b) {
       var f = b.fields || {};
-      if (b.output === 'gl_value' || /^gl_(number|text|var|stock|world|compare|logic|not|arith|hash|sensor)$/.test(b.type)) {
-        counts.values++;
-      } else if (!topTypes[b.type]) {
-        counts.statements++;
-      }
-      // 禁止 rand()：任何文本字段里出现即拦截
+      if (VALUE_RE.test(b.type)) counts.values++;
+      else if (b.type === 'rs_method') counts.methods++;
+      else if (!ITEM_RE.test(b.type)) counts.statements++;
+
+      // 标准库没有 rand()；任何字段中出现都提示（不是错误，普通 Rust 不设禁令）
       Object.keys(f).forEach(function (k) {
         if (/\brand\s*\(/.test(String(f[k]))) {
-          errors.push('字段 ' + k + ' 里出现了 rand()：§22.2 要求一律用 hash64(seed, day, id, seq)');
+          warnings.push('字段 ' + k + ' 里出现 rand()：标准库无此函数，需要外部 crate 才能编译');
         }
       });
-      // 标识符合法性（单独调用 validate 时也要能拦住，不依赖生成过程）
-      if (b.type === 'gl_set_var' || b.type === 'gl_var') {
-        var key = sv(f, 'KEY', '');
-        if (!isSnake(key)) errors.push('变量 key 非法：' + rs(key));
+      // 单独调用 validate 时也能拦住非法标识符
+      if (b.type === 'rs_var' && !isIdent(sv(f, 'NAME', ''))) {
+        errors.push('变量名非法：' + rs(sv(f, 'NAME', '')));
       }
-      if (b.type === 'gl_set_stock' || b.type === 'gl_stock') {
-        var item = sv(f, 'ITEM', '');
-        if (!isSnake(item)) errors.push('物品 id 非法：' + rs(item));
+      if (b.type === 'rs_let' && !isIdent(sv(f, 'NAME', ''))) {
+        errors.push('变量名非法：' + rs(sv(f, 'NAME', '')));
       }
-      if (b.type === 'gl_produce') {
-        var recipe = sv(f, 'RECIPE', '');
-        if (!isSnake(recipe)) errors.push('配方 id 非法：' + rs(recipe));
+      if (b.type === 'rs_fn' && !isIdent(sv(f, 'NAME', ''))) {
+        errors.push('函数名非法：' + rs(sv(f, 'NAME', '')));
       }
-      // 空的 value 输入
-      if (b.inputs) {
-        Object.keys(b.inputs).forEach(function (k) {
-          var v = b.inputs[k];
-          if (v && !v.block && !v.shadow && /^(COND|A|B|VALUE|KG)$/.test(k)) {
-            warnings.push('积木 ' + b.type + ' 的 ' + k + ' 输入为空，已按 0.0 处理');
-          }
-        });
-      }
-      if (b.type === 'gl_repeat' && intOf(f.N, 1) > TICK_BUDGET) {
-        warnings.push('重复次数超过 ' + TICK_BUDGET + '，已自动截到上限（§16 沙箱）');
-      }
+      // 空输入提示
+      if (b.inputs) Object.keys(b.inputs).forEach(function (k) {
+        var v = b.inputs[k];
+        if (v && !v.block && !v.shadow && /^(COND|A|B|VALUE|ITER|DO|ELSE)$/.test(k) && k !== 'DO' && k !== 'ELSE') {
+          warnings.push('积木 ' + b.type + ' 的 ' + k + ' 输入为空，已按默认值处理');
+        }
+      });
     });
 
-    if (ctx.hints.floatEq) warnings.push('使用了浮点 = / ≠，已自动改为 (a-b).abs() < 1e-4 容差比较');
-    if (ctx.hints.div) warnings.push('使用了除法，已自动加 .max(f32::EPSILON) 除零保护');
-    if (ctx.hints.whileBudget) warnings.push('循环已自动插入 __budget 上限（' + TICK_BUDGET + '），保证休眠 tick 不死循环');
-    if (ctx.hints.robot) warnings.push('机器人动作生成的是带 TODO(P2) 的可编译占位；P2 实现 §16 后替换真实调用');
-    if (ctx.hints.sensor) warnings.push('传感器读的是 w.var("sensor_x")，需 P2 由引擎写入');
-    if (ctx.hints.hash) warnings.push('随机使用 hash64，未使用 rand() —— 60 天回放可复现');
-    if (ctx.budgetUsed > TICK_BUDGET) {
-      warnings.push('估算操作量 ' + ctx.budgetUsed + ' 超过单 tick 预算 ' + TICK_BUDGET + '，建议拆分');
-    }
-
-    // 生成过程与校验遍历可能重复报同一条，去重后展示
-    errors = errors.filter(function (e, i, a) { return a.indexOf(e) === i; });
-    warnings = warnings.filter(function (e, i, a) { return a.indexOf(e) === i; });
+    errors = uniq(errors); warnings = uniq(warnings);
     return {
       ok: errors.length === 0,
       errors: errors, warnings: warnings,
-      counts: counts, budgetUsed: ctx.budgetUsed
+      counts: counts
     };
   }
 
   var API = {
-    generate: generate, validate: validate, topBlocks: topBlocks,
-    allBlocks: allBlocks, valueOf: valueOf, stmtOf: stmtOf,
-    snake: snake, pascal: pascal, rs: rs, fmtText: fmtText, num: num
+    generate: generate, validate: validate, build: build,
+    topBlocks: topBlocks, allBlocks: allBlocks,
+    valueOf: function (n, ctx) { return val(n, ctx || newCtx()).s; },
+    stmtOf: function (n, ctx) { return stmt(n, ctx || newCtx(), ''); },
+    rs: rs, num: num, isIdent: isIdent, isPath: isPath
   };
   global.FSGen = API;
   if (typeof module !== 'undefined' && module.exports) module.exports = API;

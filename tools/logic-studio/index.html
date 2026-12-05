@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FAR SHORE Logic Studio · 开发期 Rust 可视化编程器</title>
+<title>FAR SHORE Logic Studio · 普通 Rust 可视化编程器</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
 <header class="top">
-  <div class="brand"><span class="dot"></span>FAR SHORE <small>Logic Studio · 开发期 Rust 可视化编程器</small></div>
+  <div class="brand"><span class="dot"></span>FAR SHORE <small>Logic Studio · 普通 Rust 可视化编程器</small></div>
   <div class="actions">
     <button id="btn-demo">载入示例</button>
     <button id="btn-import">导入工作区</button>
@@ -25,7 +25,7 @@
   <section class="left">
     <div id="blocklyDiv"></div>
     <div class="hintbar">
-      拖积木搭逻辑 → 右侧实时生成 Rust。入口积木决定生成的是系统 / 程序 / 自检项。
+      拖积木搭逻辑 → 右侧实时生成【普通 Rust】。只用标准库，下载 .rs 后可直接 rustc 编译。
     </div>
   </section>
 
@@ -37,7 +37,7 @@
         <button id="btn-download" class="primary">下载 .rs</button>
       </div>
     </div>
-    <div class="panel-sub"><span id="tab-label"></span> · 纯静态离线运行，不连接游戏数据目录</div>
+    <div class="panel-sub"><span id="tab-label"></span> · 纯静态离线运行，不依赖游戏引擎 / 外部 crate</div>
     <pre id="preview" class="preview"></pre>
   </section>
 </main>
@@ -49,77 +49,100 @@
   <shadow> 是默认值块，用户可以直接往上拖别的表达式覆盖。
 -->
 <xml xmlns="https://developers.google.com/blockly/xml" id="toolbox" style="display: none">
-  <category name="入口 · Rust 结构" colour="290">
-    <block type="gl_system">
-      <statement name="DO"><block type="gl_log"></block></statement>
+
+  <category name="结构 · Rust item" colour="290">
+    <block type="rs_main">
+      <statement name="DO"><block type="rs_print"><field name="LABEL">Hello, Rust!</field></block></statement>
     </block>
-    <block type="gl_program">
-      <statement name="DO"><block type="gl_robot"></block></statement>
+    <block type="rs_fn">
+      <field name="NAME">simulate</field><field name="PARAMS">days: i32</field><field name="RET">f64</field>
     </block>
-    <block type="gl_check">
-      <statement name="DO">
-        <block type="gl_set_var">
-          <value name="VALUE"><shadow type="gl_number"><field name="NUM">1</field></shadow></value>
-        </block>
-      </statement>
+    <block type="rs_struct">
+      <field name="NAME">Robot</field><field name="FIELDS">x: f64, y: f64</field>
+    </block>
+    <block type="rs_impl">
+      <field name="NAME">Robot</field>
+      <statement name="DO"><block type="rs_method"><field name="NAME">reset</field></block></statement>
     </block>
   </category>
 
-  <category name="语句 · 控制与操作" colour="30">
-    <block type="gl_if">
-      <value name="COND">
-        <block type="gl_compare">
-          <field name="OP">LT</field>
-          <value name="A"><shadow type="gl_var"><field name="KEY">weather_coeff</field></shadow></value>
-          <value name="B"><shadow type="gl_number"><field name="NUM">0.5</field></shadow></value>
-        </block>
-      </value>
+  <category name="方法 · impl 内" colour="300">
+    <block type="rs_method">
+      <field name="NAME">step</field><field name="RECEIVER">ref</field>
+      <field name="EXTRA"></field><field name="RET">none</field>
     </block>
-    <block type="gl_repeat"></block>
-    <block type="gl_while">
-      <value name="COND">
-        <shadow type="gl_compare">
-          <field name="OP">LT</field>
-          <value name="A"><shadow type="gl_number"><field name="NUM">0</field></shadow></value>
-          <value name="B"><shadow type="gl_number"><field name="NUM">3</field></shadow></value>
-        </shadow>
-      </value>
-    </block>
-    <block type="gl_set_var">
-      <value name="VALUE"><shadow type="gl_number"><field name="NUM">1</field></shadow></value>
-    </block>
-    <block type="gl_set_stock">
-      <value name="KG"><shadow type="gl_number"><field name="NUM">10</field></shadow></value>
-    </block>
-    <block type="gl_produce"></block>
-    <block type="gl_robot"></block>
-    <block type="gl_log"></block>
-    <block type="gl_comment"></block>
-    <block type="gl_break"></block>
   </category>
 
-  <category name="值 · 表达式" colour="230">
-    <block type="gl_number"></block>
-    <block type="gl_var"></block>
-    <block type="gl_stock"></block>
-    <block type="gl_world"></block>
-    <block type="gl_compare">
-      <value name="A"><shadow type="gl_number"><field name="NUM">0</field></shadow></value>
-      <value name="B"><shadow type="gl_number"><field name="NUM">0</field></shadow></value>
+  <category name="语句 · 控制流" colour="30">
+    <block type="rs_if">
+      <value name="COND"><shadow type="rs_bool"><field name="BOOL">TRUE</field></shadow></value>
     </block>
-    <block type="gl_logic">
-      <value name="A"><shadow type="gl_number"><field name="NUM">0</field></shadow></value>
-      <value name="B"><shadow type="gl_number"><field name="NUM">0</field></shadow></value>
+    <block type="rs_for"></block>
+    <block type="rs_for_each">
+      <value name="ITER"><shadow type="rs_vec"><field name="TYPE">f64</field><field name="ITEMS">1.0, 2.0</field></shadow></value>
     </block>
-    <block type="gl_not">
-      <value name="A"><shadow type="gl_number"><field name="NUM">0</field></shadow></value>
+    <block type="rs_while">
+      <value name="COND"><shadow type="rs_bool"><field name="BOOL">FALSE</field></shadow></value>
     </block>
-    <block type="gl_arith">
-      <value name="A"><shadow type="gl_number"><field name="NUM">1</field></shadow></value>
-      <value name="B"><shadow type="gl_number"><field name="NUM">1</field></shadow></value>
+    <block type="rs_break"></block>
+    <block type="rs_continue"></block>
+    <block type="rs_return">
+      <value name="VALUE"><shadow type="rs_number"><field name="NUM">0</field></shadow></value>
     </block>
-    <block type="gl_hash"></block>
-    <block type="gl_sensor"></block>
+    <block type="rs_comment"></block>
+  </category>
+
+  <category name="语句 · 变量与输出" colour="160">
+    <block type="rs_let">
+      <field name="MUT">TRUE</field><field name="NAME">total</field>
+      <value name="VALUE"><shadow type="rs_number"><field name="NUM">0</field></shadow></value>
+    </block>
+    <block type="rs_assign">
+      <value name="VALUE"><shadow type="rs_number"><field name="NUM">1</field></shadow></value>
+    </block>
+    <block type="rs_print">
+      <value name="VALUE"><shadow type="rs_number"><field name="NUM">0</field></shadow></value>
+    </block>
+    <block type="rs_assert">
+      <value name="COND"><shadow type="rs_bool"><field name="BOOL">TRUE</field></shadow></value>
+    </block>
+    <block type="rs_call"></block>
+  </category>
+
+  <category name="值 · 字面量与复合值" colour="230">
+    <block type="rs_number"></block>
+    <block type="rs_int"></block>
+    <block type="rs_bool"></block>
+    <block type="rs_text"></block>
+    <block type="rs_var"></block>
+    <block type="rs_vec"></block>
+    <block type="rs_struct_lit"></block>
+    <block type="rs_format"></block>
+    <block type="rs_len">
+      <value name="VALUE"><shadow type="rs_var"><field name="NAME">xs</field></shadow></value>
+    </block>
+    <block type="rs_call_expr"></block>
+  </category>
+
+  <category name="值 · 运算" colour="20">
+    <block type="rs_arith">
+      <value name="A"><shadow type="rs_number"><field name="NUM">1</field></shadow></value>
+      <value name="B"><shadow type="rs_number"><field name="NUM">1</field></shadow></value>
+    </block>
+    <block type="rs_compare">
+      <value name="A"><shadow type="rs_number"><field name="NUM">0</field></shadow></value>
+      <value name="B"><shadow type="rs_number"><field name="NUM">0</field></shadow></value>
+    </block>
+    <block type="rs_logic">
+      <value name="A"><shadow type="rs_bool"><field name="BOOL">TRUE</field></shadow></value>
+      <value name="B"><shadow type="rs_bool"><field name="BOOL">FALSE</field></shadow></value>
+    </block>
+    <block type="rs_not">
+      <value name="A"><shadow type="rs_bool"><field name="BOOL">TRUE</field></shadow></value>
+    </block>
+    <block type="rs_cast">
+      <value name="VALUE"><shadow type="rs_int"><field name="NUM">1</field></shadow></value>
+    </block>
   </category>
 </xml>
 
