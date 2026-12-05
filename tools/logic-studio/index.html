@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FAR SHORE Logic Studio · 开发期 Rust 可视化编程器</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="brand"><span class="dot"></span>FAR SHORE <small>Logic Studio · 开发期 Rust 可视化编程器</small></div>
+  <div class="actions">
+    <button id="btn-demo">载入示例</button>
+    <button id="btn-import">导入工作区</button>
+    <button id="btn-export">导出工作区</button>
+    <button id="btn-clear">清空</button>
+    <input id="file-input" type="file" accept=".json,application/json" hidden>
+  </div>
+</header>
+
+<div id="fatal" class="fatal" style="display:none"></div>
+
+<main>
+  <section class="left">
+    <div id="blocklyDiv"></div>
+    <div class="hintbar">
+      拖积木搭逻辑 → 右侧实时生成 Rust。入口积木决定生成的是系统 / 程序 / 自检项。
+    </div>
+  </section>
+
+  <section class="right">
+    <div class="panel-head">
+      <div id="tabs" class="tabs"></div>
+      <div class="tools">
+        <button id="btn-copy">复制</button>
+        <button id="btn-download" class="primary">下载 .rs</button>
+      </div>
+    </div>
+    <div class="panel-sub"><span id="tab-label"></span> · 纯静态离线运行，不连接游戏数据目录</div>
+    <pre id="preview" class="preview"></pre>
+  </section>
+</main>
+
+<footer id="status" class="status">初始化中…</footer>
+
+<!--
+  工具箱：加一种积木 = 在对应 category 里加一个 <block type="...">。
+  <shadow> 是默认值块，用户可以直接往上拖别的表达式覆盖。
+-->
+<xml xmlns="https://developers.google.com/blockly/xml" id="toolbox" style="display: none">
+  <category name="入口 · Rust 结构" colour="290">
+    <block type="gl_system">
+      <statement name="DO"><block type="gl_log"></block></statement>
+    </block>
+    <block type="gl_program">
+      <statement name="DO"><block type="gl_robot"></block></statement>
+    </block>
+    <block type="gl_check">
+      <statement name="DO">
+        <block type="gl_set_var">
+          <value name="VALUE"><shadow type="gl_number"><field name="NUM">1</field></shadow></value>
+        </block>
+      </statement>
+    </block>
+  </category>
+
+  <category name="语句 · 控制与操作" colour="30">
+    <block type="gl_if">
+      <value name="COND">
+        <block type="gl_compare">
+          <field name="OP">LT</field>
+          <value name="A"><shadow type="gl_var"><field name="KEY">weather_coeff</field></shadow></value>
+          <value name="B"><shadow type="gl_number"><field name="NUM">0.5</field></shadow></value>
+        </block>
+      </value>
+    </block>
+    <block type="gl_repeat"></block>
+    <block type="gl_while">
+      <value name="COND">
+        <shadow type="gl_compare">
+          <field name="OP">LT</field>
+          <value name="A"><shadow type="gl_number"><field name="NUM">0</field></shadow></value>
+          <value name="B"><shadow type="gl_number"><field name="NUM">3</field></shadow></value>
+        </shadow>
+      </value>
+    </block>
+    <block type="gl_set_var">
+      <value name="VALUE"><shadow type="gl_number"><field name="NUM">1</field></shadow></value>
+    </block>
+    <block type="gl_set_stock">
+      <value name="KG"><shadow type="gl_number"><field name="NUM">10</field></shadow></value>
+    </block>
+    <block type="gl_produce"></block>
+    <block type="gl_robot"></block>
+    <block type="gl_log"></block>
+    <block type="gl_comment"></block>
+    <block type="gl_break"></block>
+  </category>
+
+  <category name="值 · 表达式" colour="230">
+    <block type="gl_number"></block>
+    <block type="gl_var"></block>
+    <block type="gl_stock"></block>
+    <block type="gl_world"></block>
+    <block type="gl_compare">
+      <value name="A"><shadow type="gl_number"><field name="NUM">0</field></shadow></value>
+      <value name="B"><shadow type="gl_number"><field name="NUM">0</field></shadow></value>
+    </block>
+    <block type="gl_logic">
+      <value name="A"><shadow type="gl_number"><field name="NUM">0</field></shadow></value>
+      <value name="B"><shadow type="gl_number"><field name="NUM">0</field></shadow></value>
+    </block>
+    <block type="gl_not">
+      <value name="A"><shadow type="gl_number"><field name="NUM">0</field></shadow></value>
+    </block>
+    <block type="gl_arith">
+      <value name="A"><shadow type="gl_number"><field name="NUM">1</field></shadow></value>
+      <value name="B"><shadow type="gl_number"><field name="NUM">1</field></shadow></value>
+    </block>
+    <block type="gl_hash"></block>
+    <block type="gl_sensor"></block>
+  </category>
+</xml>
+
+<!-- Blockly 9.3.3 离线内置；加载顺序不能改（Msg 垫片必须在 msg_en.js 之前） -->
+<script src="vendor/blockly_compressed.js"></script>
+<script>window.Blockly = window.Blockly || {}; window.Blockly.Msg = window.Blockly.Msg || {};</script>
+<script src="vendor/msg_en.js"></script>
+<script src="vendor/blocks_compressed.js"></script>
+<script src="blocks.js"></script>
+<script src="generators.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
