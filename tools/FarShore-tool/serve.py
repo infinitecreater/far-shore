@@ -2,11 +2,14 @@
 # -*- coding: utf-8 -*-
 """FarShore-tool 本地编译服务（Python 标准库，零依赖）。
 
-浏览器不能直接调用本机的 rustc，所以「编译」按钮需要一个本机小服务：
+浏览器不能直接调用本机的 rustc / cargo，所以编译按钮需要一个本机小服务：
   · 只监听 127.0.0.1，不对外暴露，不联网
-  · GET  /api/health    -> rustc 是否可用 + 版本
-  · POST /api/compile   -> { code, run } 调 rustc 编译，可选运行，返回 stdout/stderr
-  · GET  /...           -> 顺带把本目录的静态文件也 serve 出来（这样直接用 http 打开工具）
+  · GET  /api/health           -> rustc / cargo 是否可用 + 版本
+  · POST /api/compile          -> { code, run } 单文件 rustc 编译（积木生成的源码）
+  · POST /api/compile-project  -> { files:[{path,content}], entry, run } 整个项目编译
+        项目里有 Cargo.toml 时走 cargo build / cargo run，
+        否则用 rustc 按入口文件编译（同目录其它 .rs 由 mod 自动带上）
+  · GET  /...                 -> 顺带把本目录的静态文件也 serve 出来
 
 用法：
     python serve.py                 # 默认 8787，自动打开浏览器
@@ -16,6 +19,7 @@
 import json
 import mimetypes
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -28,9 +32,13 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 
 ROOT = Path(__file__).resolve().parent
-MAX_CODE = 200_000          # 防止误传巨型内容
-COMPILE_TIMEOUT = 40        # rustc 超时（秒）
-RUN_TIMEOUT = 6             # 生成程序的运行超时（秒）
+MAX_CODE = 200_000            # 单文件 /api/compile 源码上限
+MAX_PROJECT_FILES = 60       # 项目最多文件数
+MAX_FILE_BYTES = 200_000     # 项目单文件上限
+MAX_PROJECT_BYTES = 1_500_000  # 项目总大小上限
+COMPILE_TIMEOUT = 40         # rustc 单文件编译超时（秒）
+PROJECT_TIMEOUT = 120        # cargo / 项目 rustc 超时（秒）
+RUN_TIMEOUT = 6              # 生成程序的运行超时（秒）
 NO_BROWSER = '--no-browser' in sys.argv
 
 
@@ -68,6 +76,67 @@ def rustc_version():
         return exe, dec(p.stdout).strip() or dec(p.stderr).strip()
     except Exception as e:
         return exe, 'rustc --version 调用失败：' + str(e)
+
+
+def cargo_version():
+    exe = shutil.which('cargo')
+    if not exe:
+        return None, ''
+    try:
+        p = subprocess.run([exe, '--version'], capture_output=True, timeout=10)
+        return exe, dec(p.stdout).strip() or dec(p.stderr).strip()
+    except Exception as e:
+        return exe, 'cargo --version 调用失败：' + str(e)
+
+
+def safe_rel(p):
+    """把请求里的相对路径规范化；拒绝绝对路径 / 盘符 / .. / 空段 / 控制字符。
+
+    只写进临时目录，绝不落到用户磁盘；这里仍然严格校验，避免路径拼接越界。
+    """
+    if not isinstance(p, str):
+        return None
+    p = p.replace('\\', '/').strip()
+    if not p or '\0' in p or any(ord(c) < 32 for c in p):
+        return None
+    if p.startswith('/') or re.match(r'^[A-Za-z]:', p):
+        return None
+    parts = p.split('/')
+    if any(x in ('', '.', '..') for x in parts):
+        return None
+    return '/'.join(parts)
+
+
+def run_proc(argv, cwd, timeout):
+    """统一跑子进程，回传两阶段都通用的 {ok, exitCode, stdout, stderr, timedOut}。"""
+    try:
+        p = subprocess.run(argv, capture_output=True, timeout=timeout, cwd=cwd)
+        return {
+            'ok': p.returncode == 0, 'exitCode': p.returncode,
+            'stdout': dec(p.stdout), 'stderr': dec(p.stderr), 'timedOut': False
+        }
+    except subprocess.TimeoutExpired:
+        return {
+            'ok': False, 'exitCode': -1, 'stdout': '',
+            'stderr': '超过 ' + str(timeout) + ' 秒，已中止', 'timedOut': True
+        }
+    except Exception as e:
+        return {
+            'ok': False, 'exitCode': -1, 'stdout': '',
+            'stderr': '启动进程失败：' + str(e), 'timedOut': False
+        }
+
+
+def pick_entry(paths):
+    """非 Cargo 项目时挑 rustc 入口：优先最浅的 main.rs / generated.rs。"""
+    rs = [p for p in paths if p.endswith('.rs')]
+    if not rs:
+        return None
+    ordered = sorted(rs, key=lambda x: (x.count('/'), len(x)))
+    for p in ordered:
+        if p.split('/')[-1] in ('main.rs', 'generated.rs'):
+            return p
+    return ordered[0]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -111,10 +180,13 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path == '/api/health':
             exe, ver = rustc_version()
+            cexe, cver = cargo_version()
             self._json({
                 'ok': True,
                 'rustcFound': bool(exe),
                 'rustc': ver,
+                'cargoFound': bool(cexe),
+                'cargo': cver,
                 'port': PORT,
                 'python': sys.version.split()[0]
             })
@@ -142,28 +214,41 @@ class Handler(BaseHTTPRequestHandler):
                         'text/plain; charset=utf-8', 500)
 
     def do_POST(self):
-        if urlparse(self.path).path != '/api/compile':
+        path = urlparse(self.path).path
+        if path not in ('/api/compile', '/api/compile-project'):
             return self._json({'ok': False, 'error': '未知接口'}, 404)
         try:
             length = int(self.headers.get('Content-Length', '0'))
         except ValueError:
             length = 0
-        if length <= 0 or length > MAX_CODE * 4:
+        body_limit = MAX_CODE * 4 if path == '/api/compile' else MAX_PROJECT_BYTES * 2
+        if length <= 0 or length > body_limit:
             return self._json({'ok': False, 'error': '请求体为空或过大'}, 400)
         try:
             body = json.loads(self.rfile.read(length).decode('utf-8'))
         except Exception as e:
             return self._json({'ok': False, 'error': '请求不是合法 JSON：' + str(e)}, 400)
 
-        code = body.get('code', '')
-        if not isinstance(code, str) or not code.strip():
-            return self._json({'ok': False, 'error': '没有拿到 Rust 源码（code 为空）'}, 400)
-        if len(code) > MAX_CODE:
-            return self._json({'ok': False, 'error': '源码超过长度上限'}, 400)
+        if path == '/api/compile':
+            code = body.get('code', '')
+            if not isinstance(code, str) or not code.strip():
+                return self._json({'ok': False, 'error': '没有拿到 Rust 源码（code 为空）'}, 400)
+            if len(code) > MAX_CODE:
+                return self._json({'ok': False, 'error': '源码超过长度上限'}, 400)
+            want_run = bool(body.get('run', True))
+            return self._json(self._compile(code, want_run))
+
+        files = body.get('files')
+        if not isinstance(files, list) or not files:
+            return self._json({
+                'ok': False,
+                'error': '项目里没有文件。请先用「打开 .rs」或「打开项目文件夹」载入源码。'
+            }, 400)
         want_run = bool(body.get('run', True))
-        self._json(self._compile(code, want_run))
+        return self._json(self._compile_project(files, body.get('entry', ''), want_run))
 
     def _compile(self, code, want_run):
+        """单文件模式：积木生成的 generated.rs（保持原有行为，测试依赖它）。"""
         t0 = time.time()
         exe, ver = rustc_version()
         if not exe:
@@ -229,14 +314,115 @@ class Handler(BaseHTTPRequestHandler):
         result['ms'] = int((time.time() - t0) * 1000)
         return result
 
+    def _compile_project(self, files, entry, want_run):
+        """整个项目：有 Cargo.toml 走 cargo，否则 rustc 按入口编译多文件。"""
+        t0 = time.time()
+        rustc_exe, ver = rustc_version()
+        result = {
+            'ok': False, 'rustc': ver, 'ms': 0, 'mode': '', 'command': '',
+            'compile': {'ok': False, 'exitCode': -1, 'stdout': '', 'stderr': '', 'timedOut': False},
+            'run': None
+        }
+
+        def fail(msg):
+            result['error'] = msg
+            result['ms'] = int((time.time() - t0) * 1000)
+            return result
+
+        if not rustc_exe:
+            return fail('本机没找到 rustc。请先安装 Rust 工具链（rustup），或把 rustc 加进 PATH。')
+
+        # ── 校验并整理文件 ────────────────────────────────────────
+        clean, total = [], 0
+        for f in files:
+            if not isinstance(f, dict):
+                return fail('files 里有一项不是对象')
+            p = safe_rel(f.get('path'))
+            if p is None:
+                return fail('非法文件路径：' + str(f.get('path')) +
+                            '（只允许项目内的相对路径，不能含 .. 或绝对路径）')
+            content = f.get('content')
+            if not isinstance(content, str):
+                return fail('文件内容不是文本：' + p)
+            size = len(content.encode('utf-8'))
+            if size > MAX_FILE_BYTES:
+                return fail('单个文件超过 ' + str(MAX_FILE_BYTES) + ' 字节：' + p)
+            total += size
+            clean.append((p, content))
+        if len(clean) > MAX_PROJECT_FILES:
+            return fail('项目文件超过 ' + str(MAX_PROJECT_FILES) + ' 个')
+        if total > MAX_PROJECT_BYTES:
+            return fail('项目总大小超过 ' + str(MAX_PROJECT_BYTES) + ' 字节')
+        paths = [p for p, _ in clean]
+
+        with tempfile.TemporaryDirectory(prefix='farshore-project-') as d:
+            for p, content in clean:
+                fp = Path(d) / p
+                try:
+                    fp.parent.mkdir(parents=True, exist_ok=True)
+                    fp.write_text(content, encoding='utf-8')
+                except OSError as e:
+                    return fail('写临时文件失败：' + str(e))
+
+            exe_name = 'project.exe' if os.name == 'nt' else 'project'
+            manifests = sorted(
+                [p for p in paths if p == 'Cargo.toml' or p.endswith('/Cargo.toml')],
+                key=lambda x: (x.count('/'), len(x))
+            )
+
+            if manifests:
+                # ── Cargo 项目 ─────────────────────────────────────
+                cargo_exe, cver = cargo_version()
+                if not cargo_exe:
+                    return fail('项目里有 Cargo.toml，但本机没找到 cargo。请安装 Rust 工具链，或删掉 Cargo.toml 按单入口 rustc 编译。')
+                manifest = Path(d) / manifests[0]
+                cwd = str(manifest.parent)
+                result['mode'] = 'cargo'
+                result['command'] = 'cargo build --manifest-path ' + manifests[0]
+                result['cargo'] = cver
+                result['compile'] = run_proc(
+                    [cargo_exe, 'build', '--manifest-path', str(manifest)],
+                    cwd, PROJECT_TIMEOUT
+                )
+                if result['compile']['ok'] and want_run:
+                    result['run'] = run_proc(
+                        [cargo_exe, 'run', '--quiet', '--manifest-path', str(manifest)],
+                        cwd, PROJECT_TIMEOUT
+                    )
+            else:
+                # ── rustc 多文件（mod 会自动带同目录其它 .rs） ─────
+                e = safe_rel(entry) if isinstance(entry, str) and entry else None
+                if e not in paths:
+                    e = pick_entry(paths)
+                if e is None:
+                    return fail('项目里没有 .rs 文件，无法编译。')
+                out = Path(d) / exe_name
+                result['mode'] = 'rustc'
+                result['entry'] = e
+                result['command'] = 'rustc --edition 2021 ' + e + ' -o ' + exe_name
+                result['compile'] = run_proc(
+                    [rustc_exe, '--edition', '2021', '-o', str(out), str(Path(d) / e)],
+                    d, PROJECT_TIMEOUT
+                )
+                if result['compile']['ok'] and want_run:
+                    result['run'] = run_proc([str(out)], d, RUN_TIMEOUT)
+
+        result['ok'] = result['compile']['ok'] and (
+            not want_run or bool(result['run'] and result['run']['ok'])
+        )
+        result['ms'] = int((time.time() - t0) * 1000)
+        return result
+
 
 def main():
     srv = ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
     url = 'http://127.0.0.1:%d/' % PORT
     exe, ver = rustc_version()
+    cexe, cver = cargo_version()
     print('FarShore-tool 编译服务已启动：' + url)
     print('  监听地址：127.0.0.1:%d（仅本机）' % PORT)
     print('  rustc   ：' + (ver if exe else '未找到！编译按钮会提示安装 Rust 工具链'))
+    print('  cargo   ：' + (cver if cexe else '未找到（编译 Cargo 项目时才会用到）'))
     print('  静态目录：' + str(ROOT))
     print('  停止服务：Ctrl+C')
     if not NO_BROWSER:

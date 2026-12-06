@@ -1,5 +1,6 @@
 /*!
  * app.js — 装配层：积木 -> 普通 Rust 源码预览 -> 复制 / 下载 / 一键编译 / 工作区存取。
+ *          另有「项目文件」区：打开 .rs / 打开项目文件夹 -> 编辑 -> 编译整个项目。
  *
  * 两种打开方式：
  *   1) 双击 start.bat（推荐）：本机小服务 + http://127.0.0.1:8787/ ，「编译」按钮可用
@@ -158,6 +159,17 @@
     '    换到 start.bat（http://127.0.0.1:8787/）后旧工作区不会自动出现；',
     '    请先在旧方式里「导出工作区」，再在新页面「导入工作区」（会自动迁移旧积木）。',
     '',
+    '【打开 rust 文件 / 编译整个项目】',
+    '  · 「打开 .rs」可多选源码文件；「打开项目文件夹」会把整个目录里的',
+    '    .rs / Cargo.toml / Cargo.lock 一次读进「项目文件」tab。',
+    '  · 「项目文件」tab 能逐个查看、直接改内容，还能新建 / 删除 / 保存 / 导入导出。',
+    '  · 「编译项目」把整个项目交给本机服务：有 Cargo.toml 就 cargo build，',
+    '    没有就按「入口」用 rustc 编译（同目录其它 .rs 通过 mod 自动带上）。',
+    '  · 「加入生成源码」把积木生成的 Rust 作为 generated.rs 放进项目再编。',
+    '  · 注意：已有的 .rs 不会反编译成积木，积木 → 项目是单向的。',
+    '  · 顶栏「编译」只编积木生成的单文件；「编译项目」才编整个项目。',
+    '    项目文件也有本地缓存，刷新页面不会丢；清浏览器缓存前记得导出项目 .json。',
+    '',
     '── ① 程序结构 ──',
     '  主程序            程序入口 fn main()，全文件有且只有一个（没放会自动补空的）',
     '  定义函数          名字 + 返回类型下拉 + 「参数」子积木 + 执行体',
@@ -203,7 +215,8 @@
 
   var TABS = [
     { id: 'rust', label: 'Rust 源码', sub: '生成的普通 Rust · 只用标准库', dl: 'generated.rs' },
-    { id: 'output', label: '编译输出', sub: '点「编译」调用本机 rustc（Ctrl+Enter）', dl: null },
+    { id: 'project', label: '项目文件', sub: '打开 / 编辑 .rs 与 Cargo.toml · 编译整个项目', dl: null },
+    { id: 'output', label: '编译输出', sub: '点「编译」或「编译项目」看结果', dl: null },
     { id: 'report', label: '校验报告', sub: '积木层面的静态检查', dl: null },
     { id: 'help', label: '使用说明', sub: '怎么用 / 怎么扩展', dl: null }
   ];
@@ -220,6 +233,14 @@
 
   var workspace = null, active = 'rust', last = null, timer = null;
   var compileLog = '', serverInfo = '';
+
+  /* ── 项目文件区：与积木工作区独立，积木 → 项目是单向的 ───────────
+     已有的 .rs 只做查看/编辑/编译，不会（也无法）反编译成积木。        */
+  var projectFiles = [];      // [{ path, content }]，path 为项目内相对路径
+  var projectCurrent = -1;    // 当前在编辑器里打开的下标
+  var projectEntry = '';      // rustc 模式的入口文件
+  var PROJECT_STORE = 'far-shore-project-v1';
+
   var $ = function (id) { return document.getElementById(id); };
 
   /* ── 旧工作区迁移：把「文本框写 Rust 语法」升级成子积木 ───────── */
@@ -394,13 +415,18 @@
     out.push('状态：' + (j.ok ? '成功' : '失败') +
       '   |   耗时 ' + (j.ms != null ? j.ms + ' ms' : '?'));
     out.push('rustc：' + (j.rustc || '未知'));
+    if (j.cargo) out.push('cargo：' + j.cargo);
+    out.push('编译模式：' + (j.mode === 'cargo' ? 'Cargo 项目' :
+      j.mode === 'rustc' ? 'rustc 多文件（入口 ' + (j.entry || '自动') + '）' :
+      '单文件 generated.rs'));
+    out.push('编译命令：' + (j.command || 'rustc --edition 2021 generated.rs -o generated'));
     out.push('积木校验：' + (report ? (report.ok ? '通过' :
       report.errors.length + ' 个错误（仅供参考，以 rustc 为准）') : '未运行'));
     out.push('');
     var c = j.compile || {};
     out.push('---- ① 编译阶段 ----');
-    out.push(c.ok ? '[OK] rustc --edition 2021 generated.rs -o generated'
-      : '[FAIL] rustc 退出码 ' + c.exitCode);
+    out.push(c.ok ? '[OK] ' + (j.command || 'rustc --edition 2021 generated.rs -o generated')
+      : '[FAIL] 编译退出码 ' + c.exitCode);
     if (c.stderr && c.stderr.trim()) out.push(c.stderr.replace(/\s+$/, ''));
     if (c.stdout && c.stdout.trim()) out.push(c.stdout.replace(/\s+$/, ''));
     if (c.timedOut) out.push('（编译超时，已中止）');
@@ -425,6 +451,12 @@
     out.push('· rustc 报错里的 generated.rs:行号，可切到「Rust 源码」tab 对照。');
     out.push('· 改完积木直接再点「编译」，或按 Ctrl+Enter。');
     out.push('· 生成的是普通 Rust，也可以复制出来自己 rustc 编译。');
+    if (j.mode === 'cargo') {
+      out.push('· 这是 Cargo 项目：rustc 报错里的路径对应「项目文件」tab 里的文件。');
+      out.push('· 依赖较多时 cargo 首次构建会久一些（上限 120 秒）。');
+    } else if (j.mode === 'rustc') {
+      out.push('· 多文件项目靠 mod 声明关联；入口在「项目文件」tab 底部选。');
+    }
     return out.join('\n');
   }
   function offlineHelp(e) {
@@ -472,6 +504,179 @@
       .then(function () {
         btn.disabled = false;
         btn.textContent = '编译';
+        render(); updateTabs();
+      });
+  }
+
+  /* ── 项目文件区：打开 / 编辑 / 编译整个项目 ───────────────────── */
+  function projectPaths() {
+    return projectFiles.map(function (f) { return f.path; });
+  }
+  function hasCargo() {
+    return projectPaths().some(function (p) {
+      return p === 'Cargo.toml' || /\/Cargo\.toml$/.test(p);
+    });
+  }
+  function projectModeText() {
+    if (!projectFiles.length) return '尚未载入项目文件';
+    return hasCargo() ? '检测到 Cargo.toml → 用 cargo build' : '无 Cargo.toml → 用 rustc 按入口编译';
+  }
+  function saveProjectStore() {
+    try {
+      localStorage.setItem(PROJECT_STORE, JSON.stringify({
+        files: projectFiles, entry: projectEntry
+      }));
+    } catch (e) { /* 隐私模式 / 容量满，忽略 */ }
+  }
+  function loadProjectStore() {
+    try {
+      var raw = localStorage.getItem(PROJECT_STORE);
+      if (!raw) return;
+      var o = JSON.parse(raw);
+      if (o && Array.isArray(o.files)) {
+        projectFiles = o.files.filter(function (f) {
+          return f && typeof f.path === 'string' && typeof f.content === 'string';
+        });
+        projectEntry = typeof o.entry === 'string' ? o.entry : '';
+        projectCurrent = projectFiles.length ? 0 : -1;
+      }
+    } catch (e) { /* 损坏缓存忽略 */ }
+  }
+  function renderProject() {
+    var list = $('proj-list'), ed = $('proj-editor'), sel = $('proj-entry');
+    if (!list || !ed || !sel) return;
+    list.innerHTML = '';
+    if (!projectFiles.length) {
+      var empty = document.createElement('div');
+      empty.className = 'proj-empty';
+      empty.innerHTML = '还没有项目文件。<br><br>点顶栏「打开 .rs」选源码，<br>'
+        + '或「打开项目文件夹」整个读进来。<br><br>'
+        + '也可以点「加入生成源码」<br>把积木生成的 Rust 放进来。';
+      list.appendChild(empty);
+    }
+    projectFiles.forEach(function (f, i) {
+      var btn = document.createElement('button');
+      btn.className = 'proj-item' + (i === projectCurrent ? ' active' : '');
+      btn.textContent = f.path + '  (' + f.content.length + ')';
+      btn.title = f.path;
+      btn.onclick = function () { selectProject(i); };
+      list.appendChild(btn);
+    });
+    sel.innerHTML = '';
+    var rs = projectFiles.filter(function (f) { return /\.rs$/.test(f.path); });
+    if (!rs.length) {
+      var o0 = document.createElement('option');
+      o0.value = ''; o0.textContent = '（无 .rs 文件）'; sel.appendChild(o0);
+    } else {
+      rs.forEach(function (f) {
+        var o = document.createElement('option');
+        o.value = f.path; o.textContent = f.path; sel.appendChild(o);
+      });
+      var valid = rs.some(function (f) { return f.path === projectEntry; });
+      projectEntry = valid ? projectEntry : rs[0].path;
+      sel.value = projectEntry;
+    }
+    sel.disabled = hasCargo();
+    ed.value = projectCurrent >= 0 ? projectFiles[projectCurrent].content : '';
+    ed.disabled = projectCurrent < 0;
+    $('proj-meta').textContent = projectFiles.length
+      ? projectFiles.length + ' 个文件 · ' + (hasCargo() ? 'Cargo 项目' : 'rustc 多文件')
+      : '';
+    $('proj-mode').textContent = projectModeText();
+  }
+  function selectProject(i) {
+    projectCurrent = i;
+    renderProject();
+  }
+  function addProjectFile(path, content) {
+    path = String(path || '').replace(/\\/g, '/').replace(/^\/+/, '');
+    if (!path) return;
+    var idx = -1;
+    for (var i = 0; i < projectFiles.length; i++) {
+      if (projectFiles[i].path === path) { idx = i; break; }
+    }
+    if (idx >= 0) { projectFiles[idx].content = content; projectCurrent = idx; }
+    else { projectFiles.push({ path: path, content: content }); projectCurrent = projectFiles.length - 1; }
+    saveProjectStore();
+  }
+  function readProjectFiles(fileList) {
+    var files = Array.prototype.slice.call(fileList || []);
+    var wanted = files.filter(function (f) { return /\.(rs|toml|lock)$/i.test(f.name); });
+    if (!wanted.length) { setStatus('没找到 .rs / Cargo.toml 文件', true); return; }
+    var pending = wanted.length, loaded = 0;
+    wanted.forEach(function (f) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var p = (f.webkitRelativePath || f.name || '').replace(/\\/g, '/');
+        addProjectFile(p, String(reader.result || ''));
+        loaded++;
+        if (--pending === 0) {
+          active = 'project';
+          renderProject(); render(); updateTabs();
+          setStatus('已载入 ' + loaded + ' 个项目文件 → 「项目文件」tab', false);
+        }
+      };
+      reader.onerror = function () {
+        if (--pending === 0) { renderProject(); render(); }
+        setStatus('读取失败：' + f.name, true);
+      };
+      reader.readAsText(f, 'utf-8');
+    });
+  }
+  function projectSummary() {
+    if (!projectFiles.length) {
+      return '【项目文件】空\n\n点顶栏「打开 .rs」或「打开项目文件夹」载入源码，\n'
+        + '也可以点「加入生成源码」把积木生成的 Rust 放进来。';
+    }
+    var out = [];
+    out.push('【项目文件】' + projectFiles.length + ' 个 · ' + projectModeText());
+    out.push('入口：' + (projectEntry || '自动'));
+    out.push('');
+    projectFiles.forEach(function (f, i) {
+      out.push((i === projectCurrent ? '* ' : '  ') + f.path + '  (' + f.content.length + ' 字符)');
+    });
+    out.push('');
+    out.push('注意：已打开的 .rs 不会反编译成积木。');
+    out.push('积木 → 项目是单向的：用「加入生成源码」把 generated.rs 放进来。');
+    out.push('点「编译项目」把整个项目交给本机 rustc / cargo。');
+    return out.join('\n');
+  }
+  function doCompileProject() {
+    if (!projectFiles.length) {
+      setStatus('项目里没有文件，先「打开 .rs」或「打开项目文件夹」', true);
+      active = 'project'; render(); updateTabs();
+      return;
+    }
+    var btn = $('btn-compile-project');
+    var run = $('chk-run') ? $('chk-run').checked : true;
+    btn.disabled = true;
+    btn.textContent = '编译项目中…';
+    active = 'output';
+    compileLog = '编译项目中…（有 Cargo.toml 用 cargo build，否则 rustc 按入口编译）';
+    setStatus('正在编译整个项目…', false);
+    render(); updateTabs();
+    fetch(COMPILE_BASE + '/api/compile-project', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        files: projectFiles.map(function (f) { return { path: f.path, content: f.content }; }),
+        entry: projectEntry,
+        run: run
+      })
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        compileLog = formatCompileLog(j, null);
+        setStatus(j.ok ? '项目编译成功' + (j.run && j.run.ok ? '，程序已运行' : '') :
+          '项目编译失败，请看「编译输出」', !j.ok);
+      })
+      .catch(function (e) {
+        compileLog = offlineHelp(e);
+        setStatus('编译服务未启动（双击 start.bat）', true);
+      })
+      .then(function () {
+        btn.disabled = false;
+        btn.textContent = '编译项目';
         render(); updateTabs();
       });
   }
@@ -535,6 +740,7 @@
       workspace.addChangeListener(function () { schedule(); });
 
       bindUI();
+      loadProjectStore();
       refresh();
       checkServer();
     } catch (e) {
@@ -570,6 +776,93 @@
     $('btn-import').onclick = function () { $('file-input').click(); };
     $('file-input').onchange = doImport;
     $('btn-compile').onclick = doCompile;
+
+    /* 打开 .rs / 打开项目文件夹 / 编译项目 */
+    $('btn-open-rs').onclick = function () { $('file-rs').click(); };
+    $('btn-open-project').onclick = function () { $('file-dir').click(); };
+    $('file-rs').onchange = function (ev) { readProjectFiles(ev.target.files); ev.target.value = ''; };
+    $('file-dir').onchange = function (ev) { readProjectFiles(ev.target.files); ev.target.value = ''; };
+    $('btn-compile-project').onclick = doCompileProject;
+
+    /* 项目文件面板内操作 */
+    $('btn-proj-new').onclick = function () {
+      var name = prompt('新文件名（项目内相对路径，如 src/helper.rs）：', 'src/new.rs');
+      if (!name) return;
+      name = name.replace(/\\/g, '/').replace(/^\/+/, '');
+      if (!/\.(rs|toml)$/i.test(name)) { setStatus('文件名要以 .rs 或 .toml 结尾', true); return; }
+      addProjectFile(name, '// ' + name + '\n');
+      renderProject(); render();
+    };
+    $('btn-proj-add-generated').onclick = function () {
+      if (!last) return;
+      addProjectFile('generated.rs', last.rust);
+      renderProject(); render();
+      setStatus('已把积木生成的源码加入项目（generated.rs）', false);
+    };
+    $('btn-proj-save').onclick = function () {
+      if (projectCurrent < 0) return;
+      download(projectFiles[projectCurrent].path.split('/').pop(),
+        projectFiles[projectCurrent].content);
+      setStatus('已保存当前文件（下载到浏览器默认目录）', false);
+    };
+    $('btn-proj-remove').onclick = function () {
+      if (projectCurrent < 0) return;
+      var p = projectFiles[projectCurrent].path;
+      if (!confirm('从项目里移除 ' + p + '？（不会删除磁盘上的原文件）')) return;
+      projectFiles.splice(projectCurrent, 1);
+      projectCurrent = projectFiles.length
+        ? Math.min(projectCurrent, projectFiles.length - 1) : -1;
+      if (projectEntry === p) projectEntry = '';
+      saveProjectStore(); renderProject(); render();
+    };
+    $('btn-proj-clear').onclick = function () {
+      if (!confirm('清空项目文件列表？（不会删除磁盘文件）')) return;
+      projectFiles = []; projectCurrent = -1; projectEntry = '';
+      saveProjectStore(); renderProject(); render();
+    };
+    $('btn-proj-export').onclick = function () {
+      if (!projectFiles.length) { setStatus('项目为空', true); return; }
+      download('farshore-project.json',
+        JSON.stringify({ files: projectFiles, entry: projectEntry }, null, 2));
+      setStatus('已导出项目 .json', false);
+    };
+    $('btn-proj-import').onclick = function () { $('file-project-json').click(); };
+    $('file-project-json').onchange = function (ev) {
+      var f = ev.target.files && ev.target.files[0];
+      if (!f) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        try {
+          var o = JSON.parse(String(reader.result));
+          if (!o || !Array.isArray(o.files)) throw new Error('不是合法的项目 JSON');
+          projectFiles = o.files.filter(function (x) {
+            return x && typeof x.path === 'string' && typeof x.content === 'string';
+          });
+          projectEntry = typeof o.entry === 'string' ? o.entry : '';
+          projectCurrent = projectFiles.length ? 0 : -1;
+          saveProjectStore(); renderProject(); render();
+          setStatus('已导入项目：' + f.name, false);
+        } catch (e) { setStatus('导入项目失败：' + e.message, true); }
+      };
+      reader.readAsText(f, 'utf-8');
+      ev.target.value = '';
+    };
+    $('proj-editor').oninput = function () {
+      if (projectCurrent < 0) return;
+      projectFiles[projectCurrent].content = $('proj-editor').value;
+      saveProjectStore();
+      // 只改列表里的字符数，不重建编辑器（会丢光标）
+      var items = $('proj-list').querySelectorAll('.proj-item');
+      if (items[projectCurrent]) {
+        items[projectCurrent].textContent = projectFiles[projectCurrent].path +
+          '  (' + projectFiles[projectCurrent].content.length + ')';
+      }
+    };
+    $('proj-entry').onchange = function () {
+      projectEntry = $('proj-entry').value;
+      saveProjectStore();
+    };
+
     document.addEventListener('keydown', function (e) {
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); doCompile(); }
     });
@@ -618,11 +911,17 @@
     if (!last) return '';
     if (active === 'report') return reportText(last.report);
     if (active === 'help') return HELP;
-    if (active === 'output') return compileLog || '（还没编译。点右上角「编译」，或按 Ctrl+Enter。）';
+    if (active === 'project') return projectSummary();
+    if (active === 'output') return compileLog || '（还没编译。点右上角「编译」/「编译项目」，或按 Ctrl+Enter。）';
     return last.rust;
   }
   function render() {
     if (!last) return;
+    var isProj = (active === 'project');
+    $('preview').hidden = isProj;
+    var pane = $('project-pane');
+    if (pane) pane.hidden = !isProj;
+    if (isProj) renderProject();
     $('preview').textContent = currentText() || '（空）';
     var t = TABS.filter(function (x) { return x.id === active; })[0] || TABS[0];
     $('tab-label').textContent = t.label;
@@ -726,7 +1025,7 @@
 
   // 供 Node 单测 / 浏览器控制台调试使用
   var API = {
-    DEMO_STATE: DEMO_STATE, HELP: HELP, STORE: STORE,
+    DEMO_STATE: DEMO_STATE, HELP: HELP, STORE: STORE, PROJECT_STORE: PROJECT_STORE,
     migrateState: migrateState, collectNames: collectNames
   };
   if (typeof window !== 'undefined') window.FSStudio = API;

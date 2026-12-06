@@ -95,6 +95,42 @@ main { flex: 1 1 auto; display: flex; min-height: 0; }
   font: 12px/1.55 Consolas, "Cascadia Mono", monospace;
   white-space: pre; tab-size: 2;
 }
+.preview[hidden], .project-pane[hidden] { display: none !important; }
+
+/* ── 项目文件面板：左文件列表 + 右源码编辑器 ─────────────────── */
+.project-pane { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+.proj-bar, .proj-foot {
+  flex: 0 0 auto; display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+  padding: 7px 10px; background: var(--panel);
+}
+.proj-bar { border-bottom: 1px solid var(--line); }
+.proj-foot {
+  border-top: 1px solid var(--line); color: var(--muted); font-size: 12px;
+}
+.proj-foot select {
+  background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+  border-radius: 4px; padding: 3px 6px; font: inherit; max-width: 220px;
+}
+.proj-meta { color: var(--muted); font-size: 12px; }
+.proj-note { margin-left: auto; color: var(--muted); font-size: 12px; }
+.proj-body { flex: 1 1 auto; display: flex; min-height: 0; }
+.proj-list {
+  flex: 0 0 190px; overflow: auto; padding: 6px;
+  background: #12151a; border-right: 1px solid var(--line);
+}
+.proj-item {
+  display: block; width: 100%; text-align: left; margin-bottom: 4px;
+  font-size: 12px; overflow: hidden; text-overflow: ellipsis;
+}
+.proj-item.active { background: #1e332c; border-color: var(--mint); color: var(--mint); }
+.proj-empty { color: var(--muted); font-size: 12px; line-height: 1.8; padding: 8px 4px; }
+#proj-editor {
+  flex: 1 1 auto; min-width: 0; resize: none; border: none; outline: none;
+  padding: 12px 14px; background: #12151a; color: #cfe0d8;
+  font: 12px/1.55 Consolas, "Cascadia Mono", monospace; tab-size: 2;
+}
+#proj-editor:disabled { opacity: .5; }
+@media (max-width: 960px) { .proj-list { flex-basis: 130px; } }
 
 .status {
   flex: 0 0 auto; padding: 6px 14px;
