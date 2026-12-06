@@ -3,3 +3,14 @@ __pycache__/
 *.log
 .DS_Store
 Thumbs.db
+
+# 本地编译 / 诊断产物
+generated.rs
+generated.exe
+generated.pdb
+_check*
+_diag*
+_dom*
+_edge*
+_shot*
+*.pdb

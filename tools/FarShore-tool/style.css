@@ -36,6 +36,19 @@ body {
   background: var(--mint); margin-right: 8px; vertical-align: 1px;
 }
 .actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.sep { width: 1px; height: 20px; background: var(--line); margin: 0 2px; }
+.chk {
+  display: inline-flex; align-items: center; gap: 4px;
+  color: var(--muted); font-size: 12px; cursor: pointer; user-select: none;
+  white-space: nowrap;
+}
+.chk input { accent-color: var(--amber); cursor: pointer; }
+.badge {
+  font-size: 11px; padding: 3px 8px; border-radius: 10px;
+  border: 1px solid var(--line); color: var(--muted); white-space: nowrap;
+}
+.badge.ok { color: var(--mint); border-color: #3a6b5c; background: #1a2b26; }
+.badge.off { color: #e0b072; border-color: #6b4f2a; background: #2a2118; }
 
 button {
   background: var(--panel2); color: var(--text);
@@ -45,6 +58,7 @@ button {
 button:hover:not(:disabled) { border-color: var(--amber); }
 button:disabled { opacity: .4; cursor: not-allowed; }
 button.primary { background: #3a2f1c; border-color: var(--amber); color: var(--amber); }
+#btn-compile { font-weight: 600; padding: 5px 16px; }
 
 main { flex: 1 1 auto; display: flex; min-height: 0; }
 .left {

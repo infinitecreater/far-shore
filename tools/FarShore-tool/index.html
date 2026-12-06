@@ -3,18 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FarShore-tool · 普通 Rust 可视化编程器</title>
+<title>FarShore-tool · 中文积木 Rust 编程器</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 
 <header class="top">
-  <div class="brand"><span class="dot"></span>FarShore-tool <small>普通 Rust 可视化编程器 · 离线可用</small></div>
+  <div class="brand"><span class="dot"></span>FarShore-tool <small>中文积木 · 生成普通 Rust · 可一键编译</small></div>
   <div class="actions">
     <button id="btn-demo">载入示例</button>
     <button id="btn-import">导入工作区</button>
     <button id="btn-export">导出工作区</button>
     <button id="btn-clear">清空</button>
+    <span class="sep"></span>
+    <button id="btn-compile" class="primary" title="Ctrl+Enter">编译</button>
+    <label class="chk" title="编译成功后顺便运行生成的程序，把输出打印在「编译输出」里">
+      <input type="checkbox" id="chk-run" checked> 同时运行
+    </label>
+    <span id="server-badge" class="badge">编译服务：检测中…</span>
     <input id="file-input" type="file" accept=".json,application/json" hidden>
   </div>
 </header>
@@ -24,8 +30,8 @@
 <main>
   <section class="left">
     <div id="blocklyDiv"></div>
-    <div class="hintbar">
-      拖积木搭逻辑 → 右侧实时生成【普通 Rust】。只用标准库，下载 .rs 后可直接 rustc 编译。
+    <div class="hintbar" id="hintbar">
+      只填名字，其它全靠下拉和子积木；右侧实时生成【普通 Rust】，点「编译」直接调本机 rustc。
     </div>
   </section>
 
@@ -37,49 +43,64 @@
         <button id="btn-download" class="primary">下载 .rs</button>
       </div>
     </div>
-    <div class="panel-sub"><span id="tab-label"></span> · 纯静态离线运行，不依赖游戏引擎 / 外部 crate</div>
+    <div class="panel-sub"><span id="tab-label"></span> · <span id="tab-sub"></span></div>
     <pre id="preview" class="preview"></pre>
   </section>
 </main>
 
 <footer id="status" class="status">初始化中…</footer>
 
+<!-- 名称输入框的自动补全候选，由 app.js 根据工作区实时更新 -->
+<datalist id="fs-name-list"></datalist>
+
 <!--
   工具箱：加一种积木 = 在对应 category 里加一个 <block type="...">。
   <shadow> 是默认值块，用户可以直接往上拖别的表达式覆盖。
+  中文积木：参数 / 字段 / 列表项 / 文本片段都是独立的子积木，不用手敲 Rust 语法。
 -->
 <xml xmlns="https://developers.google.com/blockly/xml" id="toolbox" style="display: none">
 
-  <category name="结构 · Rust item" colour="290">
+  <category name="① 程序结构" colour="290">
     <block type="rs_main">
-      <statement name="DO"><block type="rs_print"><field name="LABEL">Hello, Rust!</field></block></statement>
+      <statement name="DO"><block type="rs_print"><field name="LABEL">你好，Rust！</field></block></statement>
     </block>
     <block type="rs_fn">
-      <field name="NAME">simulate</field><field name="PARAMS">days: i32</field><field name="RET">f64</field>
+      <field name="NAME">simulate</field><field name="RET">f64</field>
+      <statement name="PARAMS">
+        <block type="rs_param"><field name="NAME">days</field><field name="TYPE">i32</field></block>
+      </statement>
     </block>
+    <block type="rs_param"><field name="NAME">value</field></block>
     <block type="rs_struct">
-      <field name="NAME">Robot</field><field name="FIELDS">x: f64, y: f64</field>
+      <field name="NAME">Robot</field>
+      <statement name="FIELDS">
+        <block type="rs_field_def"><field name="NAME">x</field><field name="TYPE">f64</field>
+          <next><block type="rs_field_def"><field name="NAME">y</field><field name="TYPE">f64</field></next>
+        </block>
+      </statement>
     </block>
+    <block type="rs_field_def"><field name="NAME">x</field></block>
     <block type="rs_impl">
       <field name="NAME">Robot</field>
       <statement name="DO"><block type="rs_method"><field name="NAME">reset</field></block></statement>
     </block>
   </category>
 
-  <category name="方法 · impl 内" colour="300">
+  <category name="② 方法" colour="300">
     <block type="rs_method">
-      <field name="NAME">step</field><field name="RECEIVER">ref</field>
-      <field name="EXTRA"></field><field name="RET">none</field>
+      <field name="NAME">step</field><field name="RECEIVER">ref</field><field name="RET">none</field>
+      <statement name="EXTRA"><block type="rs_param"><field name="NAME">dx</field><field name="TYPE">f64</field></block></statement>
     </block>
+    <block type="rs_param"><field name="NAME">dx</field></block>
   </category>
 
-  <category name="语句 · 控制流" colour="30">
+  <category name="③ 流程控制" colour="30">
     <block type="rs_if">
       <value name="COND"><shadow type="rs_bool"><field name="BOOL">TRUE</field></shadow></value>
     </block>
     <block type="rs_for"></block>
     <block type="rs_for_each">
-      <value name="ITER"><shadow type="rs_vec"><field name="TYPE">f64</field><field name="ITEMS">1.0, 2.0</field></shadow></value>
+      <value name="ITER"><shadow type="rs_vec"><field name="TYPE">f64</field></shadow></value>
     </block>
     <block type="rs_while">
       <value name="COND"><shadow type="rs_bool"><field name="BOOL">FALSE</field></shadow></value>
@@ -92,7 +113,7 @@
     <block type="rs_comment"></block>
   </category>
 
-  <category name="语句 · 变量与输出" colour="160">
+  <category name="④ 变量与输出" colour="160">
     <block type="rs_let">
       <field name="MUT">TRUE</field><field name="NAME">total</field>
       <value name="VALUE"><shadow type="rs_number"><field name="NUM">0</field></shadow></value>
@@ -109,22 +130,58 @@
     <block type="rs_call"></block>
   </category>
 
-  <category name="值 · 字面量与复合值" colour="230">
+  <category name="⑤ 数据" colour="230">
     <block type="rs_number"></block>
     <block type="rs_int"></block>
     <block type="rs_bool"></block>
     <block type="rs_text"></block>
     <block type="rs_var"></block>
-    <block type="rs_vec"></block>
-    <block type="rs_struct_lit"></block>
-    <block type="rs_format"></block>
+    <block type="rs_field_get">
+      <value name="VALUE"><shadow type="rs_var"><field name="NAME">r</field></shadow></value>
+    </block>
+    <block type="rs_vec">
+      <statement name="ITEMS">
+        <block type="rs_item"><value name="VALUE"><shadow type="rs_number"><field name="NUM">1</field></shadow></value>
+          <next><block type="rs_item"><value name="VALUE"><shadow type="rs_number"><field name="NUM">2</field></shadow></value></next>
+        </block>
+      </statement>
+    </block>
+    <block type="rs_item">
+      <value name="VALUE"><shadow type="rs_number"><field name="NUM">1</field></shadow></value>
+    </block>
+    <block type="rs_struct_lit">
+      <statement name="FIELDS">
+        <block type="rs_field_set"><field name="NAME">x</field>
+          <value name="VALUE"><shadow type="rs_number"><field name="NUM">0</field></shadow></value>
+          <next><block type="rs_field_set"><field name="NAME">y</field>
+            <value name="VALUE"><shadow type="rs_number"><field name="NUM">0</field></shadow></value></next>
+          </block>
+        </block>
+      </statement>
+    </block>
+    <block type="rs_field_set">
+      <value name="VALUE"><shadow type="rs_number"><field name="NUM">0</field></shadow></value>
+    </block>
+    <block type="rs_join">
+      <statement name="PARTS">
+        <block type="rs_join_text"><field name="TEXT">结果是 </field>
+          <next><block type="rs_join_value">
+            <value name="VALUE"><shadow type="rs_var"><field name="NAME">total</field></shadow></value>
+          </block></next>
+        </block>
+      </statement>
+    </block>
+    <block type="rs_join_text"></block>
+    <block type="rs_join_value">
+      <value name="VALUE"><shadow type="rs_number"><field name="NUM">0</field></shadow></value>
+    </block>
     <block type="rs_len">
       <value name="VALUE"><shadow type="rs_var"><field name="NAME">xs</field></shadow></value>
     </block>
     <block type="rs_call_expr"></block>
   </category>
 
-  <category name="值 · 运算" colour="20">
+  <category name="⑥ 运算" colour="20">
     <block type="rs_arith">
       <value name="A"><shadow type="rs_number"><field name="NUM">1</field></shadow></value>
       <value name="B"><shadow type="rs_number"><field name="NUM">1</field></shadow></value>

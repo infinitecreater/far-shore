@@ -1,16 +1,16 @@
 /*!
- * app.js — 装配层：积木 -> 普通 Rust 源码预览 -> 复制 / 下载 / 工作区存取。
- * 纯静态，双击 index.html 即可用；不连任何服务，不读写游戏 data/ 目录。
+ * app.js — 装配层：积木 -> 普通 Rust 源码预览 -> 复制 / 下载 / 一键编译 / 工作区存取。
+ *
+ * 两种打开方式：
+ *   1) 双击 start.bat（推荐）：本机小服务 + http://127.0.0.1:8787/ ，「编译」按钮可用
+ *   2) 双击 index.html：纯静态离线，积木 / 预览 / 导入导出全部可用，
+ *      「编译」会提示去启动 start.bat（浏览器本身不能调用 rustc）
  *
  * 生成的是【普通 Rust】：只用标准库，可直接 rustc 编译，不依赖游戏引擎。
  */
 (function () {
   'use strict';
 
-  /* ── 内置示例：一个能跑的小游戏逻辑片段 ─────────────────────────
-     struct Robot + impl(move_by) + fn simulate(..) -> f64 + fn main()
-     覆盖：结构体 / 方法 / 函数 / for / if / return / 断言 / 打印 / 调用
-  */
   var uid = 0;
   function b(type, fields, inputs) {
     var o = { type: type, id: 'demo_' + (++uid) };
@@ -24,23 +24,45 @@
     return nodes[0];
   }
 
+  /* ── 内置示例：全中文积木搭出来的、能直接编译运行的小程序 ──────────
+     struct Robot + impl(移动) + fn simulate(..) -> f64 + fn main()
+     覆盖：参数积木 / 字段积木 / 列表项 / 字段赋值 / 文本拼接 / 取字段 / 控制流
+  */
   var DEMO_STATE = {
     blocks: {
       languageVersion: 0,
       blocks: [
-        b('rs_struct', { NAME: 'Robot', FIELDS: 'x: f64, y: f64, battery: f64' }),
+        b('rs_struct', { NAME: 'Robot' }, {
+          FIELDS: V(chain([
+            b('rs_field_def', { NAME: 'x', TYPE: 'f64' }),
+            b('rs_field_def', { NAME: 'y', TYPE: 'f64' }),
+            b('rs_field_def', { NAME: 'battery', TYPE: 'f64' })
+          ]))
+        }),
 
         b('rs_impl', { NAME: 'Robot' }, {
           DO: V(b('rs_method',
-            { NAME: 'move_by', RECEIVER: 'mutref', EXTRA: 'dx: f64, dy: f64', RET: 'none' },
-            { DO: V(chain([
-              b('rs_assign', { NAME: 'self.x', OP: 'add' }, { VALUE: V(b('rs_var', { NAME: 'dx' })) }),
-              b('rs_assign', { NAME: 'self.y', OP: 'add' }, { VALUE: V(b('rs_var', { NAME: 'dy' })) }),
-              b('rs_print', { LABEL: 'Robot moved' })
-            ])) }))
+            { NAME: 'move_by', RECEIVER: 'mutref', RET: 'none' },
+            {
+              EXTRA: V(chain([
+                b('rs_param', { NAME: 'dx', TYPE: 'f64' }),
+                b('rs_param', { NAME: 'dy', TYPE: 'f64' })
+              ])),
+              DO: V(chain([
+                b('rs_assign', { NAME: 'self.x', OP: 'add' }, { VALUE: V(b('rs_var', { NAME: 'dx' })) }),
+                b('rs_assign', { NAME: 'self.y', OP: 'add' }, { VALUE: V(b('rs_var', { NAME: 'dy' })) }),
+                b('rs_print', { LABEL: '机器人已移动，x=' }, {
+                  VALUE: V(b('rs_field_get', { NAME: 'x' }, { VALUE: V(b('rs_var', { NAME: 'self' })) }))
+                })
+              ]))
+            }))
         }),
 
-        b('rs_fn', { NAME: 'simulate', PARAMS: 'days: i32, start: f64', RET: 'f64' }, {
+        b('rs_fn', { NAME: 'simulate', RET: 'f64' }, {
+          PARAMS: V(chain([
+            b('rs_param', { NAME: 'days', TYPE: 'i32' }),
+            b('rs_param', { NAME: 'start', TYPE: 'f64' })
+          ])),
           DO: V(chain([
             b('rs_let', { MUT: 'TRUE', NAME: 'total', TYPE: 'f64' },
               { VALUE: V(b('rs_var', { NAME: 'start' })) }),
@@ -64,21 +86,46 @@
                 })
               ]))
             }),
-            b('rs_return', {}, { VALUE: V(b('rs_var', { NAME: 'total' })) })
+            b('rs_return', { MODE: 'val' }, { VALUE: V(b('rs_var', { NAME: 'total' })) })
           ]))
         }),
 
         b('rs_main', {}, {
           DO: V(chain([
             b('rs_let', { MUT: 'TRUE', NAME: 'r', TYPE: 'auto' }, {
-              VALUE: V(b('rs_struct_lit',
-                { NAME: 'Robot', FIELDS: 'x: 0.0, y: 0.0, battery: 1.0' }))
+              VALUE: V(b('rs_struct_lit', { NAME: 'Robot' }, {
+                FIELDS: V(chain([
+                  b('rs_field_set', { NAME: 'x' }, { VALUE: V(b('rs_number', { NUM: 0 })) }),
+                  b('rs_field_set', { NAME: 'y' }, { VALUE: V(b('rs_number', { NUM: 0 })) }),
+                  b('rs_field_set', { NAME: 'battery' }, { VALUE: V(b('rs_number', { NUM: 1 })) })
+                ]))
+              }))
             }),
             b('rs_call', { NAME: 'r.move_by', ARGS: '1.5, 2.5' }),
             b('rs_let', { MUT: 'FALSE', NAME: 'result', TYPE: 'auto' }, {
               VALUE: V(b('rs_call_expr', { NAME: 'simulate', ARGS: '5, 1.0' }))
             }),
-            b('rs_print', { LABEL: '模拟结果' }, { VALUE: V(b('rs_var', { NAME: 'result' })) }),
+            b('rs_let', { MUT: 'FALSE', NAME: 'xs', TYPE: 'auto' }, {
+              VALUE: V(b('rs_vec', { TYPE: 'f64' }, {
+                ITEMS: V(chain([
+                  b('rs_item', {}, { VALUE: V(b('rs_number', { NUM: 1 })) }),
+                  b('rs_item', {}, { VALUE: V(b('rs_number', { NUM: 2 })) }),
+                  b('rs_item', {}, { VALUE: V(b('rs_number', { NUM: 3 })) })
+                ]))
+              }))
+            }),
+            b('rs_print', { LABEL: '' }, {
+              VALUE: V(b('rs_join', {}, {
+                PARTS: V(chain([
+                  b('rs_join_text', { TEXT: '模拟结果=' }),
+                  b('rs_join_value', {}, { VALUE: V(b('rs_var', { NAME: 'result' })) }),
+                  b('rs_join_text', { TEXT: '，列表长度=' }),
+                  b('rs_join_value', {}, {
+                    VALUE: V(b('rs_len', {}, { VALUE: V(b('rs_var', { NAME: 'xs' })) }))
+                  })
+                ]))
+              }))
+            }),
             b('rs_assert', {}, {
               COND: V(b('rs_compare', { OP: 'GT' }, {
                 A: V(b('rs_var', { NAME: 'result' })),
@@ -93,58 +140,359 @@
   };
 
   var HELP = [
-    'FarShore-tool — 普通 Rust 可视化编程器',
+    'FarShore-tool — 中文积木 Rust 编程器',
     '',
-    '用途：拖积木写【普通 Rust 源码】。生成的文件只用标准库，',
-    '不依赖 far-shore 引擎 / World / Command / hash64 / 任何外部 crate，',
-    '可以直接 rustc --edition 2021 generated.rs -o generated 编译运行。',
+    '【核心原则】只填名字，其它全靠下拉和子积木。',
+    '  需要敲键盘的地方只有「命名」：变量名 / 函数名 / 结构体名 / 字段名。',
+    '  名称输入框带自动补全，敲一两个字母就能选已声明的名字。',
+    '  类型、运算符、真假、接收者……全部下拉选，不用写 Rust 关键字。',
     '',
-    '── 顶层积木（Rust item）──',
-    '  fn main()       程序入口，全文件有且只有一个（没有会自动补一个空的）',
-    '  fn name(..)     普通函数，参数写 name: type，返回值可下拉选',
-    '  struct Name     结构体定义，字段写 name: type, ...',
-    '  impl Name       impl 块，里面只能放「方法」积木（&self / &mut self）',
+    '【一键编译】',
+    '  · 双击 start.bat 启动本机小服务（只监听 127.0.0.1，不联网），',
+    '    浏览器会自动打开 http://127.0.0.1:8787/ 。',
+    '  · 点「编译」或按 Ctrl+Enter，页面把生成的 Rust 发给服务，',
+    '    服务调 rustc 编译；勾「同时运行」还会跑一遍并把输出显示出来。',
+    '  · 结果在「编译输出」tab：编译阶段 / 运行阶段 / 程序输出 / rustc 报错。',
+    '  · 直接双击 index.html 也能用，但浏览器不能调 rustc，编译按钮会提示启动 start.bat。',
+    '  · 注意：localStorage 按来源隔离。若之前是双击 index.html（file://）用的，',
+    '    换到 start.bat（http://127.0.0.1:8787/）后旧工作区不会自动出现；',
+    '    请先在旧方式里「导出工作区」，再在新页面「导入工作区」（会自动迁移旧积木）。',
     '',
-    '── 语句积木 ──',
-    '  let [mut] x = expr;    /  x = expr;  x += expr;',
-    '  if / else、for i in a..b、for x in vec、while、break、continue、return',
-    '  println!、assert!、fn(args);、// 注释',
+    '── ① 程序结构 ──',
+    '  主程序            程序入口 fn main()，全文件有且只有一个（没放会自动补空的）',
+    '  定义函数          名字 + 返回类型下拉 + 「参数」子积木 + 执行体',
+    '  参数              名字 + 类型下拉，一条一个，不写冒号',
+    '  定义结构体        名字 + 「字段」子积木',
+    '  字段              名字 + 类型下拉',
+    '  为 X 添加方法     impl 块，里面放「方法」积木',
+    '  方法              名字 + 只读/可改自身 + 返回类型 + 额外参数 + 执行体',
     '',
-    '── 值积木 ──',
-    '  数字 f64 / 整数 i32 / bool / 字符串 String / 变量',
-    '  vec!、结构体字面量、format!、.len()、函数调用表达式',
-    '  四则 + - * / %、比较 == != < <= > >=、&& || !、as 转换',
+    '── ③ 流程控制 ──',
+    '  如果 / 否则、循环 i 从 a 到 b（不含终点）、遍历列表、当…时重复',
+    '  跳出循环、进入下一轮、返回、备注（可以写中文）',
     '',
-    '── 生成器帮你做的事 ──',
-    '  · i32 与 f64 混算自动 as f64，避免类型不匹配',
-    '  · 显式类型标注会校验值类型；未勾 mut 就赋值会报错',
-    '  · break/continue 不在循环里、return 与返回类型不符会报错',
+    '── ④ 变量与输出 ──',
+    '  新建变量（可修改 / 类型下拉 / 初始值）、把 x 设为/加上/减去…',
+    '  打印、断言、调用（参数填数字或变量名，逗号分隔）',
+    '',
+    '── ⑤ 数据 ──',
+    '  小数 / 整数 / 真假 / 文本 / 变量 / 取字段',
+    '  列表（一条「一项」积木一个元素）、造一个结构体（「字段 = 值」逐条填）',
+    '  拼接文本（「固定文字」+「插入值」片段，不用写 {} 模板）、长度、调用并取结果',
+    '',
+    '── ⑥ 运算 ──',
+    '  加减乘除取余、大于/小于/等于…、并且/或者、不是、转成（数值类型）',
+    '',
+    '── 生成器帮你守住的编译护栏 ──',
+    '  · 整数与小数混算自动 as f64，避免类型不匹配',
+    '  · 显式类型标注会校验值类型；没勾「可修改」就赋值会报错',
+    '  · 「跳出循环」放在循环外、返回值与函数类型不符会报错',
     '  · 非法 Rust 标识符、重复定义、游离的顶层积木会报错',
-    '  · 按实际生成 fn main() / struct / impl / fn，顺序无关也照排',
+    '  · 没有主程序会自动补一个空的，保证独立文件可直接编译',
     '',
-    '注意：这是「普通 Rust」模式 —— 没有 f32::EPSILON 除零保护、',
-    '没有 1e-4 容差比较、没有 tick 预算、没有 TODO(P2) 占位。',
-    '要接回游戏：把生成的代码放进模块，在 DaySystem::tick 里调用即可。',
+    '注意：这是「普通 Rust」模式 —— 没有容差比较、没有除零保护、',
+    '没有 tick 预算、没有 TODO 占位。难度与工程约束是游戏设计文档的事。',
     '',
     '── 保存工作 ──',
-    '  工作区自动存浏览器 localStorage；「导出工作区」存成 .json 可版本化，',
-    '  「导入工作区」接着改。Rust 源码可复制或下载 generated.rs。',
+    '  工作区自动存浏览器 localStorage；「导出工作区」存成 .json 可版本化。',
+    '  旧版本工作区会自动迁移到新的中文积木（参数/字段/列表项不再是一串文本）。',
     '',
     '扩展：blocks.js 加积木定义 + index.html 加 toolbox 项 + generators.js 加生成分支。',
-    '单测：node tests/run.js（纯 Node，不需要浏览器）。'
+    '单测：node tests/run.js（纯 Node）；编译服务：node tests/test_compile.js。'
   ].join('\n');
 
   var TABS = [
-    { id: 'rust', label: 'Rust 源码', dl: 'generated.rs' },
-    { id: 'report', label: '校验报告', dl: null },
-    { id: 'help', label: '使用说明', dl: null }
+    { id: 'rust', label: 'Rust 源码', sub: '生成的普通 Rust · 只用标准库', dl: 'generated.rs' },
+    { id: 'output', label: '编译输出', sub: '点「编译」调用本机 rustc（Ctrl+Enter）', dl: null },
+    { id: 'report', label: '校验报告', sub: '积木层面的静态检查', dl: null },
+    { id: 'help', label: '使用说明', sub: '怎么用 / 怎么扩展', dl: null }
   ];
 
   // 换过积木体系，缓存 key 必须变，否则旧的 gl_* 工作区会让 Blockly 加载失败
   var STORE = 'far-shore-rust-blocks-v2';
+  var IN_BROWSER = (typeof location !== 'undefined' && typeof document !== 'undefined');
+  var COMPILE_PORT = (function () {
+    try { return (IN_BROWSER && new URLSearchParams(location.search).get('port')) || '8787'; }
+    catch (e) { return '8787'; }
+  }());
+  var COMPILE_BASE = (IN_BROWSER && /^https?:$/.test(location.protocol))
+    ? '' : 'http://127.0.0.1:' + COMPILE_PORT;
+
   var workspace = null, active = 'rust', last = null, timer = null;
+  var compileLog = '', serverInfo = '';
   var $ = function (id) { return document.getElementById(id); };
 
+  /* ── 旧工作区迁移：把「文本框写 Rust 语法」升级成子积木 ───────── */
+  function migrateState(state) {
+    var n = 0;
+    function nid() { return 'mig_' + (++n); }
+    function nb(type, fields, inputs) {
+      var o = { type: type, id: nid() };
+      if (fields) o.fields = fields;
+      if (inputs) o.inputs = inputs;
+      return o;
+    }
+    function V2(x) { return { block: x }; }
+    function ch(ns) {
+      for (var i = 0; i < ns.length - 1; i++) ns[i].next = { block: ns[i + 1] };
+      return ns[0] || null;
+    }
+    function split(s) {
+      return String(s || '').split(/[,\n]/).map(function (x) {
+        return x.trim().replace(/,$/, '').trim();
+      }).filter(Boolean);
+    }
+    var TYPES = {
+      f64: 1, i32: 1, bool: 1, String: 1,
+      'Vec<f64>': 1, 'Vec<i32>': 1, 'Vec<String>': 1
+    };
+    function declList(text, kind) {
+      return split(text).map(function (p) {
+        var m = p.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.+)$/);
+        var name = m ? m[1] : (p.replace(/[^A-Za-z0-9_]/g, '') || 'x');
+        var type = m ? m[2].trim() : 'f64';
+        if (!TYPES[type]) type = 'f64';
+        return nb(kind, { NAME: name, TYPE: type });
+      });
+    }
+    function walk(node) {
+      if (!node || typeof node !== 'object') return;
+      var f = node.fields = node.fields || {};
+      var ins = node.inputs = node.inputs || {};
+      switch (node.type) {
+        case 'rs_fn':
+          if (f.PARAMS !== undefined) {
+            var ps = declList(f.PARAMS, 'rs_param'); delete f.PARAMS;
+            if (ps.length) ins.PARAMS = V2(ch(ps));
+          }
+          break;
+        case 'rs_method':
+          if (f.EXTRA !== undefined) {
+            var es = declList(f.EXTRA, 'rs_param'); delete f.EXTRA;
+            if (es.length) ins.EXTRA = V2(ch(es));
+          }
+          break;
+        case 'rs_struct':
+          if (f.FIELDS !== undefined) {
+            var fs = declList(f.FIELDS, 'rs_field_def'); delete f.FIELDS;
+            if (fs.length) ins.FIELDS = V2(ch(fs));
+          }
+          break;
+        case 'rs_struct_lit':
+          if (f.FIELDS !== undefined) {
+            var sets = split(f.FIELDS).map(function (p) {
+              var m = p.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.+)$/);
+              return nb('rs_field_set', { NAME: m ? m[1] : 'x' },
+                { VALUE: V2(nb('rs_raw', { CODE: m ? m[2].trim() : p })) });
+            });
+            delete f.FIELDS;
+            if (sets.length) ins.FIELDS = V2(ch(sets));
+          }
+          break;
+        case 'rs_vec':
+          if (f.ITEMS !== undefined) {
+            var items = split(f.ITEMS).map(function (x) {
+              return nb('rs_item', {}, { VALUE: V2(nb('rs_raw', { CODE: x })) });
+            });
+            delete f.ITEMS;
+            if (items.length) ins.ITEMS = V2(ch(items));
+          }
+          break;
+        case 'rs_return':
+          if (f.MODE === undefined) f.MODE = ins.VALUE ? 'val' : 'void';
+          break;
+      }
+      Object.keys(ins).forEach(function (k) {
+        var i = ins[k];
+        if (i && (i.block || i.shadow)) walk(i.block || i.shadow);
+      });
+      if (node.next && node.next.block) walk(node.next.block);
+    }
+    try {
+      ((state.blocks && state.blocks.blocks) || []).forEach(walk);
+    } catch (e) { /* 迁移失败就交给 Blockly 的容错加载 */ }
+    return state;
+  }
+
+  /* ── 名称自动补全：收集工作区里所有已声明的名字 ───────────────── */
+  var NAME_BLOCKS = {
+    rs_let: 1, rs_param: 1, rs_field_def: 1, rs_field_set: 1, rs_field_get: 1,
+    rs_fn: 1, rs_struct: 1, rs_impl: 1, rs_method: 1, rs_for: 1, rs_for_each: 1
+  };
+  function collectNames(state) {
+    var names = {}, seen = new Set();
+    function walk(n) {
+      if (!n || typeof n !== 'object' || seen.has(n)) return;
+      seen.add(n);
+      var f = n.fields || {};
+      if (NAME_BLOCKS[n.type]) {
+        var v = f.NAME || f.VAR;
+        if (v && /^[A-Za-z_][A-Za-z0-9_]*$/.test(String(v))) names[String(v)] = 1;
+      }
+      if (n.inputs) Object.keys(n.inputs).forEach(function (k) {
+        var i = n.inputs[k]; walk(i && (i.block || i.shadow));
+      });
+      walk(n.next && n.next.block);
+    }
+    ((state.blocks && state.blocks.blocks) || []).forEach(walk);
+    return Object.keys(names).sort();
+  }
+  function updateNameList(names) {
+    var dl = $('fs-name-list'), hint = $('hintbar');
+    if (dl) {
+      dl.innerHTML = '';
+      names.forEach(function (n) {
+        var o = document.createElement('option');
+        o.value = n; dl.appendChild(o);
+      });
+    }
+    if (hint) {
+      hint.textContent = names.length
+        ? '只填名字，其它全靠下拉和子积木。已声明：' + names.slice(0, 14).join('、') +
+          (names.length > 14 ? ' …' : '') + '（名称框可自动补全）。点「编译」直接调 rustc。'
+        : '只填名字，其它全靠下拉和子积木；右侧实时生成【普通 Rust】，点「编译」直接调 rustc。';
+    }
+  }
+
+  /* ── 编译 ───────────────────────────────────────────────────── */
+  function shortRustc(s) {
+    var m = String(s || '').match(/rustc\s+[\d.]+/);
+    return m ? m[0] : (s || '已连接');
+  }
+  function checkServer() {
+    var badge = $('server-badge');
+    if (!badge) return;
+    badge.className = 'badge';
+    badge.textContent = '编译服务：检测中…';
+    fetch(COMPILE_BASE + '/api/health', { method: 'GET' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) {
+        serverInfo = j.rustc || '';
+        if (j.ok && j.rustcFound) {
+          badge.className = 'badge ok';
+          badge.textContent = '编译服务：已连接 · ' + shortRustc(j.rustc);
+        } else {
+          badge.className = 'badge off';
+          badge.textContent = '编译服务：已连接，但没找到 rustc';
+        }
+      })
+      .catch(function () {
+        badge.className = 'badge off';
+        badge.textContent = '编译服务：未启动（双击 start.bat）';
+      });
+  }
+  function formatCompileLog(j, report) {
+    var out = [];
+    out.push('========== FarShore-tool 编译结果 ==========');
+    if (j.error) {
+      out.push('状态：失败 —— ' + j.error);
+      out.push('');
+      out.push('提示：浏览器不能直接调用 rustc，编译按钮需要本机小服务。');
+      out.push('      双击 start.bat，再用 http://127.0.0.1:' + COMPILE_PORT + '/ 打开本工具。');
+      return out.join('\n');
+    }
+    out.push('状态：' + (j.ok ? '成功' : '失败') +
+      '   |   耗时 ' + (j.ms != null ? j.ms + ' ms' : '?'));
+    out.push('rustc：' + (j.rustc || '未知'));
+    out.push('积木校验：' + (report ? (report.ok ? '通过' :
+      report.errors.length + ' 个错误（仅供参考，以 rustc 为准）') : '未运行'));
+    out.push('');
+    var c = j.compile || {};
+    out.push('---- ① 编译阶段 ----');
+    out.push(c.ok ? '[OK] rustc --edition 2021 generated.rs -o generated'
+      : '[FAIL] rustc 退出码 ' + c.exitCode);
+    if (c.stderr && c.stderr.trim()) out.push(c.stderr.replace(/\s+$/, ''));
+    if (c.stdout && c.stdout.trim()) out.push(c.stdout.replace(/\s+$/, ''));
+    if (c.timedOut) out.push('（编译超时，已中止）');
+    out.push('');
+    out.push('---- ② 运行阶段 ----');
+    if (!c.ok) out.push('（编译未通过，跳过运行）');
+    else if (!j.run) out.push('（未勾选「同时运行」）');
+    else {
+      var r = j.run || {};
+      out.push(r.ok ? '[OK] 程序退出码 0'
+        : '[FAIL] 程序退出码 ' + r.exitCode + (r.timedOut ? '（运行超时）' : ''));
+      if (r.stdout && r.stdout.trim()) {
+        out.push(''); out.push('程序输出：'); out.push(r.stdout.replace(/\s+$/, ''));
+      }
+      if (r.stderr && r.stderr.trim()) {
+        out.push(''); out.push('程序错误输出：'); out.push(r.stderr.replace(/\s+$/, ''));
+      }
+      if (!r.stdout && !r.stderr) out.push('（程序没有输出）');
+    }
+    out.push('');
+    out.push('---- 小提示 ----');
+    out.push('· rustc 报错里的 generated.rs:行号，可切到「Rust 源码」tab 对照。');
+    out.push('· 改完积木直接再点「编译」，或按 Ctrl+Enter。');
+    out.push('· 生成的是普通 Rust，也可以复制出来自己 rustc 编译。');
+    return out.join('\n');
+  }
+  function offlineHelp(e) {
+    return [
+      '========== FarShore-tool 编译结果 ==========',
+      '状态：无法连接本地编译服务',
+      '',
+      '原因：浏览器（尤其 file:// 打开时）不能直接调用本机的 rustc。',
+      '解决：双击本目录下的 start.bat，它会自动：',
+      '      1) 启动一个只监听 127.0.0.1 的小服务（python serve.py）',
+      '      2) 用浏览器打开 http://127.0.0.1:' + COMPILE_PORT + '/',
+      '      然后回到页面点「编译」即可。',
+      '',
+      '也可以手动： python serve.py',
+      '端口被占用时： python serve.py 8888  （页面加 ?port=8888）',
+      '',
+      '错误信息：' + String((e && e.message) || e)
+    ].join('\n');
+  }
+  function doCompile() {
+    if (!last) return;
+    var btn = $('btn-compile');
+    var run = $('chk-run') ? $('chk-run').checked : true;
+    btn.disabled = true;
+    btn.textContent = '编译中…';
+    setStatus('正在调用本机 rustc 编译…', false);
+    active = 'output';
+    compileLog = '编译中…（如果一直没反应，检查 start.bat 是否已启动）';
+    render(); updateTabs();
+    fetch(COMPILE_BASE + '/api/compile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: last.rust, run: run })
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        compileLog = formatCompileLog(j, last.report);
+        setStatus(j.ok ? '编译成功' + (j.run && j.run.ok ? '，程序已运行' : '') :
+          '编译失败，请看「编译输出」', !j.ok);
+      })
+      .catch(function (e) {
+        compileLog = offlineHelp(e);
+        setStatus('编译服务未启动（双击 start.bat）', true);
+      })
+      .then(function () {
+        btn.disabled = false;
+        btn.textContent = '编译';
+        render(); updateTabs();
+      });
+  }
+
+  function needsArrange(state) {
+    var tops = (state.blocks && state.blocks.blocks) || [];
+    if (tops.length <= 1) return false;
+    // 示例 / 旧工作区若所有顶层积木都没坐标，Blockly 会把它们全堆在 (0,0)
+    if (tops.every(function (b) { return b.x === undefined || b.y === undefined; })) return true;
+    // 或者全都挤在同一个点（旧版示例存进 localStorage 的样子）
+    var x0 = tops[0].x || 0, y0 = tops[0].y || 0;
+    return tops.every(function (b) {
+      return Math.abs((b.x || 0) - x0) < 4 && Math.abs((b.y || 0) - y0) < 4;
+    });
+  }
+  function arrange() {
+    try { if (workspace && workspace.cleanUp) workspace.cleanUp(); }
+    catch (e) { /* 整理失败不影响使用 */ }
+  }
+
+  /* ── 启动 / UI ──────────────────────────────────────────────── */
   function boot() {
     if (typeof Blockly === 'undefined') {
       return fatal('Blockly 没加载成功。请确认 vendor/ 下三个 js 都在，并直接用 index.html 打开。');
@@ -172,12 +520,23 @@
       } catch (e) { /* 忽略损坏缓存 */ }
       if (!state || !state.blocks || !state.blocks.blocks || !state.blocks.blocks.length) {
         state = DEMO_STATE;
+      } else {
+        state = migrateState(state);
       }
-      Blockly.serialization.workspaces.load(state, workspace);
+      try {
+        Blockly.serialization.workspaces.load(state, workspace);
+        if (needsArrange(state)) arrange();
+      } catch (e) {
+        workspace.clear();
+        Blockly.serialization.workspaces.load(DEMO_STATE, workspace);
+        arrange();
+        setStatus('旧工作区加载失败，已恢复示例：' + e.message, true);
+      }
       workspace.addChangeListener(function () { schedule(); });
 
       bindUI();
       refresh();
+      checkServer();
     } catch (e) {
       fatal(String((e && e.stack) || e));
     }
@@ -201,7 +560,7 @@
       bar.appendChild(btn);
     });
 
-    $('btn-demo').onclick = function () { load(DEMO_STATE); };
+    $('btn-demo').onclick = function () { load(DEMO_STATE, true); };
     $('btn-clear').onclick = function () {
       if (confirm('清空工作区？可用「载入示例」恢复。')) {
         load({ blocks: { languageVersion: 0, blocks: [] }, variables: [] });
@@ -210,6 +569,10 @@
     $('btn-export').onclick = doExport;
     $('btn-import').onclick = function () { $('file-input').click(); };
     $('file-input').onchange = doImport;
+    $('btn-compile').onclick = doCompile;
+    document.addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); doCompile(); }
+    });
     $('btn-copy').onclick = function () {
       copyText(currentText());
       setStatus('已复制当前面板内容', false);
@@ -218,9 +581,10 @@
     updateTabs();
   }
 
-  function load(state) {
+  function load(state, arrangeToo) {
     workspace.clear();
     Blockly.serialization.workspaces.load(state, workspace);
+    if (arrangeToo || needsArrange(state)) arrange();
     refresh();
   }
   function schedule() {
@@ -237,13 +601,14 @@
     }
     try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (e) { /* 隐私模式 */ }
     last = FSGen.generate(state);
+    updateNameList(collectNames(state));
     render();
     var r = last.report, c = r.counts;
     setStatus(
       'main ' + c.mains + ' · fn ' + c.fns + ' · struct ' + c.structs +
       ' · impl ' + c.impls + ' · 方法 ' + c.methods +
-      '   |   语句 ' + c.statements + ' · 值 ' + c.values +
-      '   |   ' + (r.ok ? '校验通过，可用 rustc 编译' : r.errors.length + ' 个错误') +
+      '   |   语句 ' + c.statements + ' · 值 ' + c.values + ' · 辅助 ' + c.helpers +
+      '   |   ' + (r.ok ? '校验通过，可点「编译」' : r.errors.length + ' 个错误') +
       ' · ' + r.warnings.length + ' 个提示',
       !r.ok
     );
@@ -253,6 +618,7 @@
     if (!last) return '';
     if (active === 'report') return reportText(last.report);
     if (active === 'help') return HELP;
+    if (active === 'output') return compileLog || '（还没编译。点右上角「编译」，或按 Ctrl+Enter。）';
     return last.rust;
   }
   function render() {
@@ -260,6 +626,7 @@
     $('preview').textContent = currentText() || '（空）';
     var t = TABS.filter(function (x) { return x.id === active; })[0] || TABS[0];
     $('tab-label').textContent = t.label;
+    $('tab-sub').textContent = t.sub;
     $('btn-download').disabled = !t.dl;
     updateTabs();
   }
@@ -270,12 +637,13 @@
   }
   function reportText(r) {
     var out = [];
-    out.push(r.ok ? '[PASS] 校验通过 —— 生成的是普通 Rust，可直接 rustc 编译' :
+    out.push(r.ok ? '[PASS] 校验通过 —— 生成的是普通 Rust，可点「编译」交给 rustc 验证' :
       '[FAIL] 校验未通过 —— 请先修下面的错误');
     out.push('顶层：main ' + r.counts.mains + ' · fn ' + r.counts.fns +
       ' · struct ' + r.counts.structs + ' · impl ' + r.counts.impls +
       ' · 方法 ' + r.counts.methods);
-    out.push('积木：语句 ' + r.counts.statements + ' · 值 ' + r.counts.values);
+    out.push('积木：语句 ' + r.counts.statements + ' · 值 ' + r.counts.values +
+      ' · 辅助子积木 ' + r.counts.helpers);
     out.push('');
     out.push('── 错误 (' + r.errors.length + ') ──');
     if (r.errors.length) r.errors.forEach(function (e) { out.push('  x ' + e); });
@@ -320,7 +688,7 @@
       try {
         var state = JSON.parse(String(reader.result));
         if (!state.blocks || !state.blocks.blocks) throw new Error('不是合法的 Blockly 工作区 JSON');
-        load(state);
+        load(migrateState(state));
         setStatus('已导入工作区：' + f.name, false);
       } catch (e) {
         setStatus('导入失败：' + e.message, true);
@@ -357,7 +725,10 @@
   }
 
   // 供 Node 单测 / 浏览器控制台调试使用
-  var API = { DEMO_STATE: DEMO_STATE, HELP: HELP, STORE: STORE };
+  var API = {
+    DEMO_STATE: DEMO_STATE, HELP: HELP, STORE: STORE,
+    migrateState: migrateState, collectNames: collectNames
+  };
   if (typeof window !== 'undefined') window.FSStudio = API;
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
 })();

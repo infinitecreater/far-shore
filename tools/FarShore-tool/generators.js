@@ -9,13 +9,18 @@
  * 只读 Blockly.serialization.workspaces.save() 的纯 JSON，不碰 Blockly 对象，
  * 因此可在 Node 里单测：node tests/run.js
  *
+ * 同时兼容两代积木：
+ *   · 新版：参数 / 字段 / 列表项 / 文本片段都是子积木（用户不用写 Rust 语法）
+ *   · 旧版：PARAMS / EXTRA / FIELDS / ITEMS 是文本框（旧工作区、旧测试仍可生成）
+ *
  * 扩展点 2：加一种积木 = val() 或 stmt() 加一个 case + validate() 加检查。
  */
 (function (global) {
   'use strict';
 
-  var VALUE_RE = /^rs_(number|int|bool|text|var|arith|compare|logic|not|call_expr|vec|cast|format|len|struct_lit)$/;
+  var VALUE_RE = /^rs_(number|int|bool|text|var|arith|compare|logic|not|call_expr|vec|cast|format|len|struct_lit|raw|field_get|join)$/;
   var ITEM_RE  = /^rs_(main|fn|struct|impl)$/;
+  var HELPER_RE = /^rs_(param|field_def|field_set|item|join_text|join_value)$/;
   var NUMERIC  = { f64: 1, i32: 1, u32: 1, usize: 1 };
 
   /* ── 小工具 ─────────────────────────────────────────────────── */
@@ -101,6 +106,45 @@
     };
   }
 
+  /* ── 新版子积木 -> Rust 语法片段 ─────────────────────────────── */
+
+  /** 「参数」子积木链 -> "a: f64, b: i32" */
+  function paramText(node, slot, ctx) {
+    var nodes = chainNodes(inp(node, slot)), out = [];
+    nodes.forEach(function (p) {
+      if (p.type !== 'rs_param') {
+        ctx.errors.push('「参数」槽里只能放「参数」积木，发现 ' + p.type);
+        return;
+      }
+      var f = p.fields || {}, n = sv(f, 'NAME', ''), t = sv(f, 'TYPE', 'f64');
+      if (!isIdent(n)) ctx.errors.push('参数名非法：' + rs(n));
+      out.push(n + ': ' + t);
+    });
+    return out.join(', ');
+  }
+  /** 「字段」子积木链 -> ["x: f64", ...] */
+  function fieldDefs(node, ctx) {
+    var nodes = chainNodes(inp(node, 'FIELDS')), out = [];
+    nodes.forEach(function (p) {
+      if (p.type !== 'rs_field_def') {
+        ctx.errors.push('「字段」槽里只能放「字段」积木，发现 ' + p.type);
+        return;
+      }
+      var f = p.fields || {}, n = sv(f, 'NAME', ''), t = sv(f, 'TYPE', 'f64');
+      if (!isIdent(n)) ctx.errors.push('字段名非法：' + rs(n));
+      out.push(n + ': ' + t);
+    });
+    return out;
+  }
+  /** 旧版文本框兜底：让旧工作区 / 旧测试不用迁移也能生成 */
+  function withLegacyParams(node, ctx, slot, legacyField) {
+    var txt = paramText(node, slot, ctx);
+    if (!txt && (node.fields || {})[legacyField] !== undefined) {
+      txt = raw(node.fields, legacyField, '').trim();
+    }
+    return txt;
+  }
+
   /* ── 类型辅助：只做「保证能编译」的最小检查 ─────────────────── */
 
   function asType(v, target, ctx, label) {
@@ -109,7 +153,6 @@
     if (target === 'f64' && NUMERIC[v.t]) return '((' + v.s + ') as f64)';
     if (target === 'i32' && NUMERIC[v.t]) return '((' + v.s + ') as i32)';
     if (target === 'String' && v.t === 'String') return v.s;
-    if (target === 'Vec<f64>' && v.t === 'Vec<f64>') return v.s;
     ctx.errors.push(label + '：需要 ' + target + '，实际 ' + (v.t === '?' ? '未知' : v.t));
     return v.s;
   }
@@ -149,6 +192,15 @@
       case 'rs_bool':   return { s: sv(f, 'BOOL', 'TRUE') === 'FALSE' ? 'false' : 'true', t: 'bool' };
       case 'rs_text':   return { s: 'String::from(' + rs(raw(f, 'TEXT', '')) + ')', t: 'String' };
 
+      case 'rs_raw': {
+        var code = raw(f, 'CODE', '').trim();
+        if (!code) {
+          ctx.warnings.push('「原样 Rust 表达式」为空，已按 0.0f64 处理');
+          return { s: '0.0f64', t: 'f64' };
+        }
+        return { s: code, t: '?' };
+      }
+
       case 'rs_var': {
         var k = sv(f, 'NAME', '');
         if (!isIdent(k)) ctx.errors.push('变量名非法：' + rs(k));
@@ -158,6 +210,13 @@
           return { s: k, t: '?' };
         }
         return { s: k, t: d.t || '?' };
+      }
+
+      case 'rs_field_get': {
+        var gv = val(inp(node, 'VALUE'), ctx);
+        var gname = sv(f, 'NAME', '');
+        if (!isIdent(gname)) ctx.errors.push('字段名非法：' + rs(gname));
+        return { s: '(' + gv.s + ').' + gname, t: '?' };
       }
 
       case 'rs_arith': {
@@ -217,25 +276,70 @@
       }
 
       case 'rs_vec': {
-        var t = sv(f, 'TYPE', 'f64');
-        var items = raw(f, 'ITEMS', '').trim();
-        if (!items) return { s: 'Vec::<' + t + '>::new()', t: 'Vec<' + t + '>' };
-        return { s: 'vec![' + items + ']', t: 'Vec<' + t + '>' };
+        var vt = sv(f, 'TYPE', 'f64');
+        var itemNodes = chainNodes(inp(node, 'ITEMS'));
+        var elems = itemNodes.map(function (it) {
+          if (it.type !== 'rs_item') {
+            ctx.errors.push('「列表」里只能放「一项」积木，发现 ' + it.type);
+            return '0.0f64';
+          }
+          return asType(val(inp(it, 'VALUE'), ctx), vt, ctx, '列表元素');
+        });
+        // 旧版：ITEMS 是文本框
+        if (!elems.length && f.ITEMS !== undefined) {
+          var legacyItems = raw(f, 'ITEMS', '').trim();
+          if (legacyItems) return { s: 'vec![' + legacyItems + ']', t: 'Vec<' + vt + '>' };
+        }
+        if (!elems.length) return { s: 'Vec::<' + vt + '>::new()', t: 'Vec<' + vt + '>' };
+        return { s: 'vec![' + elems.join(', ') + ']', t: 'Vec<' + vt + '>' };
       }
 
       case 'rs_struct_lit': {
         var sn = sv(f, 'NAME', '');
         if (!isIdent(sn)) ctx.errors.push('结构体名非法：' + rs(sn));
         if (!ctx.structs[sn]) ctx.warnings.push('结构体 ' + sn + ' 未在本工作区定义，编译前请确认');
-        return { s: sn + ' { ' + splitFields(raw(f, 'FIELDS', '')).join(', ') + ' }', t: sn };
+        var setNodes = chainNodes(inp(node, 'FIELDS'));
+        var parts = setNodes.map(function (s) {
+          if (s.type !== 'rs_field_set') {
+            ctx.errors.push('「字段值」槽里只能放「字段 = 值」积木，发现 ' + s.type);
+            return '';
+          }
+          var sf = s.fields || {}, fn = sv(sf, 'NAME', '');
+          if (!isIdent(fn)) ctx.errors.push('字段名非法：' + rs(fn));
+          return fn + ': ' + val(inp(s, 'VALUE'), ctx).s;
+        }).filter(Boolean);
+        // 旧版：FIELDS 是文本框
+        if (!parts.length && f.FIELDS !== undefined) {
+          parts = splitFields(raw(f, 'FIELDS', ''));
+        }
+        return { s: sn + ' { ' + parts.join(', ') + ' }', t: sn };
+      }
+
+      case 'rs_join': {
+        var partNodes = chainNodes(inp(node, 'PARTS'));
+        var fmt = '', args = [];
+        partNodes.forEach(function (p) {
+          if (p.type === 'rs_join_text') {
+            fmt += raw(p.fields || {}, 'TEXT', '').replace(/\{/g, '{{').replace(/\}/g, '}}');
+          } else if (p.type === 'rs_join_value') {
+            var pv = val(inp(p, 'VALUE'), ctx);
+            // 数字 / 文本 / 真假用 {} 原样显示；其余（列表等）用 {:?} 调试显示
+            var spec = (pv.t === 'String' || pv.t === 'bool' || NUMERIC[pv.t]) ? '{}' : '{:?}';
+            fmt += spec;
+            args.push(pv.s);
+          } else {
+            ctx.warnings.push('「拼接文本」里发现未知片段 ' + p.type + '，已跳过');
+          }
+        });
+        return { s: 'format!(' + rs(fmt) + (args.length ? ', ' + args.join(', ') : '') + ')', t: 'String' };
       }
 
       case 'rs_format': {
-        var fmt = raw(f, 'FMT', ''), args = raw(f, 'ARGS', '').trim();
-        if (/\{/.test(fmt) && !args) {
-          ctx.warnings.push('format! 模板里有 {} 但参数为空，生成的代码可能编译失败');
+        var fmt2 = raw(f, 'FMT', ''), args2 = raw(f, 'ARGS', '').trim();
+        if (/\{/.test(fmt2) && !args2) {
+          ctx.warnings.push('格式化文本模板里有 {} 但参数为空，生成的代码可能编译失败');
         }
-        return { s: 'format!(' + rs(fmt) + (args ? ', ' + args : '') + ')', t: 'String' };
+        return { s: 'format!(' + rs(fmt2) + (args2 ? ', ' + args2 : '') + ')', t: 'String' };
       }
 
       case 'rs_len': {
@@ -280,7 +384,7 @@
         var v = sv(f, 'VAR', 'i');
         if (!isIdent(v)) ctx.errors.push('循环变量非法：' + rs(v));
         var s = intOf(f.START, 0), e = intOf(f.END, 10), step = Math.max(1, intOf(f.STEP, 1));
-        if (s >= e) ctx.warnings.push('for 区间 ' + s + '..' + e + ' 为空，循环体不会执行');
+        if (s >= e) ctx.warnings.push('循环区间 ' + s + '..' + e + ' 为空，循环体不会执行');
         var range = step > 1 ? '(' + s + '..' + e + ').step_by(' + step + ')' : s + '..' + e;
         ctx.vars[v] = { t: 'i32', mut: false };
         var prev = ctx.inLoop; ctx.inLoop = true;
@@ -295,7 +399,7 @@
         if (!isIdent(fv)) ctx.errors.push('循环变量非法：' + rs(fv));
         var it = val(inp(node, 'ITER'), ctx);
         if (it.t !== '?' && !/^Vec/.test(it.t)) {
-          ctx.errors.push('for ... in 需要可迭代值（Vec），实际 ' + it.t);
+          ctx.errors.push('「遍历」需要可迭代值（列表），实际 ' + it.t);
         }
         ctx.vars[fv] = { t: '?', mut: false };
         var prev2 = ctx.inLoop; ctx.inLoop = true;
@@ -315,21 +419,23 @@
       }
 
       case 'rs_break':
-        if (!ctx.inLoop) ctx.errors.push('break; 在循环外，Rust 会编译失败');
+        if (!ctx.inLoop) ctx.errors.push('「跳出循环」放在了循环外，Rust 会编译失败');
         return [L(ind, 'break;')];
       case 'rs_continue':
-        if (!ctx.inLoop) ctx.errors.push('continue; 在循环外，Rust 会编译失败');
+        if (!ctx.inLoop) ctx.errors.push('「进入下一轮」放在了循环外，Rust 会编译失败');
         return [L(ind, 'continue;')];
 
       case 'rs_return': {
-        var rv = inp(node, 'VALUE');
+        // MODE 缺省 = 自动（兼容旧积木）：有值输入就返回值，没有就 return;
+        var mode = f.MODE === undefined ? 'auto' : sv(f, 'MODE', 'val');
+        var rv = mode === 'void' ? null : inp(node, 'VALUE');
         if (ctx.currentRet !== 'none' && !rv) {
-          ctx.errors.push('函数声明了返回值 ' + ctx.currentRet + '，return 必须带一个值');
+          ctx.errors.push('函数声明了返回值 ' + ctx.currentRet + '，返回必须带一个值');
         }
         if (rv) {
           var v = val(rv, ctx);
           if (ctx.currentRet === 'none') {
-            ctx.errors.push('无返回值的函数里 return 不能带值');
+            ctx.errors.push('无返回值的函数里返回不能带值');
             return [L(ind, 'return ' + v.s + ';')];
           }
           return [L(ind, 'return ' + asType(v, ctx.currentRet, ctx, 'return') + ';')];
@@ -354,7 +460,7 @@
         if (!isPath(an)) ctx.errors.push('赋值目标非法：' + rs(an));
         var decl = an.indexOf('.') >= 0 ? null : ctx.vars[an];
         if (an.indexOf('.') < 0 && !decl) ctx.errors.push('变量 ' + an + ' 未声明');
-        if (decl && !decl.mut) ctx.errors.push('变量 ' + an + ' 声明时没勾 mut，不能重新赋值');
+        if (decl && !decl.mut) ctx.errors.push('变量 ' + an + ' 建的时候没勾「可修改」，不能重新赋值');
         var av = val(inp(node, 'VALUE'), ctx);
         var acode = decl ? asType(av, decl.t, ctx, '赋值 ' + an) : av.s;
         var aop = { set: '=', add: '+=', sub: '-=', mul: '*=', div: '/=' }[sv(f, 'OP', 'set')] || '=';
@@ -366,9 +472,11 @@
         var pv = inp(node, 'VALUE');
         if (!pv) return [L(ind, 'println!(' + rs(label) + ');')];
         var v = val(pv, ctx);
+        // 文本用 {} 原样显示；其它类型用 {:?}（Debug 能覆盖数字 / 列表 / 结构体）
+        var spec = v.t === 'String' ? '{}' : '{:?}';
         return [L(ind, label
-          ? 'println!("{} {:?}", ' + rs(label) + ', ' + v.s + ');'
-          : 'println!("{:?}", ' + v.s + ');')];
+          ? 'println!("{} ' + spec + '", ' + rs(label) + ', ' + v.s + ');'
+          : 'println!("' + spec + '", ' + v.s + ');')];
       }
 
       case 'rs_assert':
@@ -385,7 +493,9 @@
 
       default:
         if (ITEM_RE.test(node.type) || node.type === 'rs_method') {
-          ctx.errors.push(node.type + ' 是顶层/方法积木，不能放进函数体：请放到最外层，或放进 impl 的 DO 槽');
+          ctx.errors.push(node.type + ' 是顶层/方法积木，不能放进函数体：请放到最外层，或放进「为 X 添加方法」里');
+        } else if (HELPER_RE.test(node.type)) {
+          ctx.errors.push(node.type + ' 是参数/字段/列表项/片段积木，只能放进对应的槽里，不能当语句用');
         } else {
           ctx.warnings.push('未知的语句积木 ' + node.type + '，已跳过');
         }
@@ -418,8 +528,9 @@
     return out;
   }
   function defaultVal(ret) {
-    return { f64: '0.0f64', i32: '0i32', bool: 'false',
-             String: 'String::new()', 'Vec<f64>': 'Vec::new()' }[ret] || '()';
+    if (/^Vec</.test(ret)) return 'Vec::new()';
+    return { f64: '0.0f64', i32: '0i32', u32: '0u32', usize: '0usize',
+             bool: 'false', String: 'String::new()' }[ret] || '()';
   }
   function fnBody(node, ctx, ind, ret, implName, paramsText) {
     return withScope(ctx, ret, implName, paramsText, function () {
@@ -444,7 +555,7 @@
       case 'rs_fn': {
         var name = sv(f, 'NAME', '');
         if (!isIdent(name)) ctx.errors.push('函数名非法：' + rs(name));
-        var params = raw(f, 'PARAMS', '').trim();
+        var params = withLegacyParams(node, ctx, 'PARAMS', 'PARAMS');
         var ret = sv(f, 'RET', 'none');
         ctx.counts.fns++;
         var sig = 'fn ' + name + '(' + params + ')' + (ret !== 'none' ? ' -> ' + ret : '');
@@ -456,7 +567,9 @@
         if (!isIdent(sname)) ctx.errors.push('结构体名非法：' + rs(sname));
         if (!/^[A-Z]/.test(sname)) ctx.warnings.push('Rust 约定类型名用 PascalCase：' + sname);
         ctx.counts.structs++;
-        var fields = splitFields(raw(f, 'FIELDS', ''));
+        var fields = fieldDefs(node, ctx);
+        // 旧版：FIELDS 是文本框
+        if (!fields.length && f.FIELDS !== undefined) fields = splitFields(raw(f, 'FIELDS', ''));
         fields.forEach(function (fd) {
           if (fd.indexOf(':') < 0) ctx.errors.push('结构体字段应为 name: type —— ' + rs(fd));
         });
@@ -471,12 +584,12 @@
         var iname = sv(f, 'NAME', '');
         if (!isIdent(iname)) ctx.errors.push('impl 目标非法：' + rs(iname));
         if (!ctx.structs[iname]) {
-          ctx.warnings.push('impl ' + iname + ' 对应的 struct 未在本工作区定义，编译前请确认');
+          ctx.warnings.push('impl ' + iname + ' 对应的结构体未在本工作区定义，编译前请确认');
         }
         ctx.counts.impls++;
         var nodes = chainNodes(inp(node, 'DO'));
         nodes.forEach(function (m) {
-          if (m.type !== 'rs_method') ctx.errors.push('impl 里只能放「方法」积木，发现 ' + m.type);
+          if (m.type !== 'rs_method') ctx.errors.push('「为 X 添加方法」里只能放「方法」积木，发现 ' + m.type);
         });
         var lines = [L(ind, 'impl ' + iname + ' {')];
         var seenM = {};
@@ -488,7 +601,7 @@
           seenM[mname] = 1;
           ctx.counts.methods++;
           var recv = sv(mf, 'RECEIVER', 'ref') === 'mutref' ? '&mut self' : '&self';
-          var extra = raw(mf, 'EXTRA', '').trim();
+          var extra = withLegacyParams(m, ctx, 'EXTRA', 'EXTRA');
           var mret = sv(mf, 'RET', 'none');
           var msig = 'fn ' + mname + '(' + recv + (extra ? ', ' + extra : '') + ')' +
             (mret !== 'none' ? ' -> ' + mret : '');
@@ -500,7 +613,7 @@
         return { kind: 'impl', name: iname, lines: lines };
       }
       default:
-        ctx.errors.push('顶层积木 ' + node.type + ' 不能直接放在最外层，请放进 fn main / fn / impl 的 DO 槽');
+        ctx.errors.push('顶层积木 ' + node.type + ' 不能直接放在最外层，请放进主程序 / 函数 / 方法里');
         return null;
     }
   }
@@ -510,7 +623,7 @@
   function build(state, ctx) {
     var tops = topBlocks(state);
 
-    // 预扫描：收集 struct 名，供 struct 字面量 / impl 校验
+    // 预扫描：收集 struct 名，供结构体字面量 / impl 校验
     tops.forEach(function (b) {
       if (b.type === 'rs_struct') {
         var n = sv(b.fields || {}, 'NAME', '');
@@ -548,7 +661,7 @@
     ];
     var sections = items.map(function (it) { return it.lines.join('\n'); });
     if (!ctx.mains) {
-      ctx.warnings.push('工作区没有 fn main()，已自动补一个空入口，保证 rustc 直接可编译');
+      ctx.warnings.push('工作区没有主程序，已自动补一个空入口，保证 rustc 直接可编译');
       sections.push('fn main() {}');
     }
     var rust = head.concat(sections.length ? [sections.join('\n\n')] : [], ['']).join('\n');
@@ -571,7 +684,7 @@
     var tops = topBlocks(state);
     var counts = {
       mains: 0, fns: 0, structs: 0, impls: 0, methods: 0,
-      statements: 0, values: 0
+      statements: 0, values: 0, helpers: 0
     };
 
     tops.forEach(function (b) {
@@ -585,6 +698,7 @@
     blocks.forEach(function (b) {
       var f = b.fields || {};
       if (VALUE_RE.test(b.type)) counts.values++;
+      else if (HELPER_RE.test(b.type)) counts.helpers++;
       else if (b.type === 'rs_method') counts.methods++;
       else if (!ITEM_RE.test(b.type)) counts.statements++;
 
@@ -604,10 +718,10 @@
       if (b.type === 'rs_fn' && !isIdent(sv(f, 'NAME', ''))) {
         errors.push('函数名非法：' + rs(sv(f, 'NAME', '')));
       }
-      // 空输入提示
+      // 空输入提示（只针对值输入；语句槽留空是正常的）
       if (b.inputs) Object.keys(b.inputs).forEach(function (k) {
         var v = b.inputs[k];
-        if (v && !v.block && !v.shadow && /^(COND|A|B|VALUE|ITER|DO|ELSE)$/.test(k) && k !== 'DO' && k !== 'ELSE') {
+        if (v && !v.block && !v.shadow && /^(COND|A|B|VALUE|ITER)$/.test(k)) {
           warnings.push('积木 ' + b.type + ' 的 ' + k + ' 输入为空，已按默认值处理');
         }
       });
