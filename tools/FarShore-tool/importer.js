@@ -121,6 +121,20 @@
     return out.filter(Boolean);
   }
 
+  /** 结构体字段切分：泛型里的逗号（BTreeMap<String, f64>）不能当字段分隔。 */
+  function splitFields(s) {
+    var m = mask(s), out = [], depth = 0, start = 0;
+    for (var i = 0; i < s.length; i++) {
+      var c = m[i];
+      if ('<([{'.indexOf(c) >= 0) depth++;
+      else if ('>)]}'.indexOf(c) >= 0) depth--;
+      else if (c === ',' && depth === 0) { out.push(s.slice(start, i).trim()); start = i + 1; }
+    }
+    var tail = s.slice(start).trim();
+    if (tail) out.push(tail);
+    return out.filter(Boolean);
+  }
+
   var BLOCK_HEAD = /^(if|for|while|loop|match|unsafe|else|impl|fn|struct|enum|mod|trait|pub|async|extern)\b/;
 
   /** 块头文本里未闭合的 ( [ 数量：>0 说明 { 在表达式内部（结构体字面量），不是控制块。 */
@@ -234,6 +248,59 @@
       ['f64', 'i32', 'bool', 'String', 'Vec<f64>', 'Vec<i32>', 'Vec<String>']);
   }
 
+  /** 打开真实项目前，先把源码里出现、但下拉没预置的类型 / 派生属性
+      动态补进 blocks.js 的选项数组。这样函数能拆成中文积木，而不是整块文本框。 */
+  function collectExtras(src) {
+    var types = [], derives = [], addT = function (t) {
+      t = String(t == null ? '' : t).trim().replace(/\s+/g, ' ');
+      if (!t || types.indexOf(t) >= 0) return;
+      if (!/^[A-Za-z_&(]/.test(t)) return;               // 类型只能以字母 / & / 元组 ( 开头
+      if (!/^[A-Za-z0-9_:<>, &\[\]()']+$/.test(t)) return;
+      if (/^\(/.test(t) && !/^\([^()]*\)$/.test(t)) return; // 元组必须是整体；泛型里的 () 允许
+      types.push(t);
+    };
+    var re, m;
+    // 返回类型 -> T
+    re = /->\s*([^\{\n;]+)/g;
+    while ((m = re.exec(src))) addT(m[1]);
+    // 参数 / 字段：name: T
+    re = /([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^,)\n=;{]+)/g;
+    while ((m = re.exec(src))) addT(m[2]);
+    // let name: T =
+    re = /\blet\s+(?:mut\s+)?[A-Za-z_][A-Za-z0-9_]*\s*:\s*([^=;\n]+)/g;
+    while ((m = re.exec(src))) addT(m[1]);
+    // 结构体字段（泛型逗号由 splitFields 处理）
+    re = /\bstruct\s+[A-Za-z_][A-Za-z0-9_]*\s*\{([\s\S]*?)\}/g;
+    while ((m = re.exec(src))) {
+      splitFields(m[1]).forEach(function (p) {
+        var d = /^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([\s\S]+)$/.exec(p.trim());
+        if (d) addT(d[2].trim());
+      });
+    }
+    re = /#\[derive\(([^)]*)\)\]/g;
+    while ((m = re.exec(src))) {
+      var d = m[1].trim();
+      if (d && derives.indexOf(d) < 0) derives.push(d);
+    }
+    var b = blocksAPI();
+    if (b && b.ensureExtras) b.ensureExtras(types, derives);
+    return { types: types, derives: derives };
+  }
+
+  /** 顶层项前面的文档注释 /// 与属性 #[...] 单独拆出来，
+      变成小块的「原样 Rust」积木，函数本体则拆成真正的中文积木。 */
+  function splitHeader(seg) {
+    var lines = String(seg || '').split('\n'), head = [], i = 0;
+    while (i < lines.length && /^\s*(#\[[^\]]*\]|\/\/|\/\*)/.test(lines[i])) {
+      head.push(lines[i].trim()); i++;
+    }
+    // 多行块注释没闭合就别硬拆
+    if (head.some(function (l) { return /^\/\*/.test(l) && !/\*\/\s*$/.test(l); })) {
+      return { header: [], body: String(seg || '').trim(), unsafe: true };
+    }
+    return { header: head, body: lines.slice(i).join('\n').trim(), unsafe: false };
+  }
+
   function genAPI() {
     var g = global.FSGen;
     if (!g && typeof module !== 'undefined' && module.exports) {
@@ -257,6 +324,32 @@
     ctx.raws++;
     return nb('rs_raw', { CODE: original });
   }
+  /** 顶层项闸门：一组积木生成回去若和原文不一致，整块退回原样，绝不改坏源码。 */
+  function itemGuard(nodes, original, ctx) {
+    var g = genAPI();
+    if (!g || !g.itemOf) return nodes;
+    try {
+      var lines = [];
+      nodes.forEach(function (n) {
+        var it = g.itemOf(n);
+        if (it && it.lines) lines.push(renderLines(it.lines));
+      });
+      // 尾表达式 → return 是有意的等价改写（生成器会补默认返回值），逐字比较时忽略
+      var canon = function (s) {
+        // 尾表达式可以是多行、含花括号，所以用非贪婪 + 右花括号前瞻定位最后的 ;
+        return norm(String(s)
+          .replace(/\breturn\s+([\s\S]*?);(?=\s*\})/g, '$1')
+          .replace(/\breturn\s+/g, '')
+          .replace(/;(?=\s*\})/g, ''));
+      };
+      if (canon(lines.join('\n')) === canon(original)) return nodes;
+      if (ctx && ctx.debug) ctx.lastMiss = lines.join('\n');
+    } catch (e) {
+      if (ctx && ctx.debug) ctx.lastMiss = 'EXCEPTION ' + e.message;
+    }
+    return [rawItem(ctx, original)];
+  }
+
   function stmtGuard(node, original, ctx) {
     // 尾表达式 → return 是有意的等价改写（避免生成器再补默认值），不参与逐字比较
     if (node.type === 'rs_return' && !/;\s*$/.test(String(original || ''))) return node;
@@ -620,7 +713,7 @@
   /** 解析 fn 头部：用括号配对找参数结束位置，剩下的 -> 才是返回类型。
      不能用贪婪正则，否则 `fn f(a: T) -> (A, B, C)` 的返回类型会被吞进参数里。 */
   function parseFnHead(head) {
-    var m = /^fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/.exec(head);
+    var m = /^(pub\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/.exec(head);
     if (!m) return null;
     var open = head.indexOf('(', m.index);
     var k = matching(head, open, mask(head));
@@ -628,7 +721,8 @@
     var tail = head.slice(k + 1).trim();
     var rm = /^->\s*([\s\S]+?)\s*$/.exec(tail);
     if (tail && !rm) return null;
-    return { name: m[1], params: head.slice(open + 1, k), ret: rm ? rm[1] : 'none' };
+    return { name: m[2], params: head.slice(open + 1, k),
+             ret: rm ? rm[1] : 'none', pub: !!m[1] };
   }
 
   /** 返回参数积木数组；遇到下拉不支持的类型返回 null（调用方应整块原样保留）。 */
@@ -645,73 +739,92 @@
   }
 
   function method(seg, ctx) {
-    var hb = headBody(seg);
+    var hd = splitHeader(seg);
+    if (hd.unsafe) return null;
+    var hb = headBody(hd.body);
     if (!hb) return null;
     var fh = parseFnHead(hb.head);
     if (!fh || RETS().indexOf(fh.ret) < 0) return null;
     var ps = splitComma(fh.params);
-    var recv = 'ref';
-    if (ps.length && /^&mut\s+self$/.test(ps[0].trim())) recv = 'mutref';
-    else if (ps.length && /^&self$/.test(ps[0].trim())) recv = 'ref';
-    else if (ps.length && /^self$/.test(ps[0].trim())) recv = 'ref';
-    var extra = paramNodes(ps.slice(1).join(','));
+    var recv = 'none', rest = ps;
+    // 只有第一个参数确实是 self 形式时才当「自身」，否则是关联函数（如 new(seed: u64)），
+    // 绝不能凭空加 &self、更不能把真参数丢掉。
+    if (ps.length && /^&mut\s+self$/.test(ps[0].trim())) { recv = 'mutref'; rest = ps.slice(1); }
+    else if (ps.length && /^&self$/.test(ps[0].trim())) { recv = 'ref'; rest = ps.slice(1); }
+    else if (ps.length && /^self$/.test(ps[0].trim())) { recv = 'ref'; rest = ps.slice(1); }
+    var extra = paramNodes(rest.join(','));
     if (!extra) return null;
     var ret = fh.ret;
-    var o = nb('rs_method', { NAME: fh.name, RECEIVER: recv, RET: ret });
+    var o = nb('rs_method', { NAME: fh.name, RECEIVER: recv, RET: ret,
+                              PUB: fh.pub ? 'TRUE' : 'FALSE' });
     var body = chain(statements(hb.body, ctx, ret));
     if (body) o.inputs = { DO: V(body) };
     if (extra.length) { o.inputs = o.inputs || {}; o.inputs.EXTRA = V(chain(extra)); }
+    if (hd.header.length) o.fields.NOTE = hd.header.join('\n');
     return o;
   }
 
-  function item(seg, ctx) {
+  /** 一个顶层段 → 一组顶层积木（头部注释单独成小块，本体尽量拆成中文积木）。 */
+  function items(seg, ctx) {
     ctx.items++;
-    var s = seg.replace(/^\s*(?:#\[[^\]]*\]|\/\/[^\n]*)\s*\n?/gm, '').trim();
-    var hb = headBody(s);
+    var hd = splitHeader(seg);
+    if (hd.unsafe) return [rawItem(ctx, seg)];
+    var notes = [], derives = [];
+    hd.header.forEach(function (l) {
+      var dm = /^#\[derive\(([\s\S]*)\)\]$/.exec(l);
+      if (dm) derives.push(dm[1].trim());
+      else notes.push(l);
+    });
+    var s = hd.body, hb = headBody(s), out = null;
+
     if (hb) {
       if (/^fn\s+main\s*\(/.test(hb.head)) {
         var mo = nb('rs_main');
         var mb = chain(statements(hb.body, ctx, 'none'));
         if (mb) mo.inputs = { DO: V(mb) };
-        return mo;
+        out = [mo];
       }
-      var fh = parseFnHead(hb.head);
+      var fh = out ? null : parseFnHead(hb.head);
       if (fh && RETS().indexOf(fh.ret) >= 0 && paramNodes(fh.params)) {
-        var ret = fh.ret;
-        var ps = paramNodes(fh.params);
-        var fo = nb('rs_fn', { NAME: fh.name, RET: ret });
+        var ret = fh.ret, ps = paramNodes(fh.params);
+        var fo = nb('rs_fn', { NAME: fh.name, RET: ret,
+                               PUB: fh.pub ? 'TRUE' : 'FALSE' });
         var fb = chain(statements(hb.body, ctx, ret));
         if (fb) fo.inputs = { DO: V(fb) };
         if (ps.length) { fo.inputs = fo.inputs || {}; fo.inputs.PARAMS = V(chain(ps)); }
-        return fo;
+        out = [fo];
       }
-      var stm = /^struct\s+([A-Za-z_][A-Za-z0-9_]*)$/.exec(hb.head);
+      var stm = out ? null : /^(pub\s+)?struct\s+([A-Za-z_][A-Za-z0-9_]*)$/.exec(hb.head);
       if (stm) {
         var okType = DECL_TYPES(), badField = false;
-        var fds = splitComma(hb.body.replace(/\n/g, ' ')).map(function (p) {
+        var fds = splitFields(hb.body.replace(/\n/g, ' ')).map(function (p) {
           if (!p) return null;
           var d = /^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([\s\S]+)$/.exec(p.trim());
           if (!d || okType.indexOf(d[2].trim()) < 0) { badField = true; return null; }
           return nb('rs_field_def', { NAME: d[1], TYPE: d[2].trim() });
         }).filter(Boolean);
-        if (badField) return rawItem(ctx, seg);
-        var so = nb('rs_struct', { NAME: stm[1] });
-        if (fds.length) so.inputs = { FIELDS: V(chain(fds)) };
-        return so;
+        if (!badField) {
+          var so = nb('rs_struct', { NAME: stm[2],
+                                     PUB: stm[1] ? 'TRUE' : 'FALSE',
+                                     DERIVE: derives.length ? derives[0] : '' });
+          if (fds.length) so.inputs = { FIELDS: V(chain(fds)) };
+          out = [so];
+        }
       }
-      var im = /^impl\s+([A-Za-z_][A-Za-z0-9_]*)$/.exec(hb.head);
+      var im = out ? null : /^impl\s+([A-Za-z_][A-Za-z0-9_]*)$/.exec(hb.head);
       if (im) {
         var ms = splitTop(hb.body).map(function (x) { return method(x, ctx); });
-        // 只要有一个方法认不出（pub fn / 泛型 / trait 方法等），
-        // 整块 impl 原样保留，绝不静默丢代码 —— 保真优先于积木数量。
-        if (!ms.length || ms.some(function (x) { return !x; })) return rawItem(ctx, seg);
-        var io = nb('rs_impl', { NAME: im[1] });
-        io.inputs = { DO: V(chain(ms)) };
-        return io;
+        // 只要有一个方法认不出（泛型 / trait 方法 / 带注释等），整块 impl 原样保留
+        if (ms.length && !ms.some(function (x) { return !x; })) {
+          var io = nb('rs_impl', { NAME: im[1] });
+          io.inputs = { DO: V(chain(ms)) };
+          out = [io];
+        }
       }
-      return rawItem(ctx, seg);
     }
-    return rawItem(ctx, seg);
+    if (!out) return [rawItem(ctx, seg)];
+    if (notes.length) out[0].fields.NOTE = notes.join('\n');
+    return itemGuard(out, seg, ctx);
   }
   function rawItem(ctx, s) {
     ctx.raws++;
@@ -743,8 +856,10 @@
     uid = 0;
     var ctx = { items: 0, statements: 0, raws: 0, warnings: [] };
     var src = stripGeneratedHeader(code);
-    var segs = splitTop(src);
-    var tops = segs.map(function (s) { return item(s, ctx); }).filter(Boolean);
+    collectExtras(src);
+    var segs = splitTop(src), tops = [];
+    segs.forEach(function (s) { tops = tops.concat(items(s, ctx)); });
+    tops = tops.filter(Boolean);
     tops.forEach(function (b, i) { b.x = 30; b.y = 30 + i * 220; });
     var state = { blocks: { languageVersion: 0, blocks: tops }, variables: [] };
     if (ctx.raws) {
@@ -759,7 +874,8 @@
     rustToState: rustToState, isWorkspaceJson: isWorkspaceJson,
     // 供单测 / 扩展使用
     splitTop: splitTop, splitComma: splitComma, expr: expr,
-    mask: mask, headBody: headBody
+    mask: mask, headBody: headBody, items: items, collectExtras: collectExtras,
+    splitHeader: splitHeader, parseFnHead: parseFnHead
   };
   global.FSImport = API;
   if (typeof module !== 'undefined' && module.exports) module.exports = API;

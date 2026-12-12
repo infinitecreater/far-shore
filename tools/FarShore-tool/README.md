@@ -175,8 +175,12 @@ rustc --edition 2021 generated.rs -o generated
 - 在「项目文件」列表里点开任意 `.rs`，**左侧积木工作区立即换成这个文件对应的积木**；
 - 顶部「打开项目」/「浏览文件夹」/「打开 .rs」/「导入项目」完成后，会**自动把入口文件**送进左侧；
 - 项目里若有 `.blockly.json` / `rust-blocks-workspace.json`（导出过的工作区），优先用它还原，因为它最完整；
-- 认不出的语法一律装进「**原样 Rust 代码**」（顶层）/「**原样 Rust 语句**」/「原样 Rust 表达式」积木，
-  生成器会一字不改写回，**不会丢代码、不会改坏类型**；
+- 函数、结构体、`impl`、语句尽量拆成**真正的中文积木**：`pub` 是「公开」勾选项，`///` 文档注释进「注释」框，
+  关联函数（没有 `self`）选「无自身（关联函数）」，参数不会被凭空加 `&self` 或丢掉；
+- 源码里出现、但下拉没预置的类型（如 `PathBuf`、`&Path`、`Result<(), String>`）会**自动补进类型下拉**，
+  派生属性同理，不用手写英文；
+- 只有工具箱暂时没有对应概念的语法（`use` / `trait` / `enum` / `mod` 等）才装进「**原样 Rust 代码**」
+  （顶层）/「**原样 Rust 语句**」/「原样 Rust 表达式」积木，生成器会一字不改写回；
 - 列表里当前联动的文件带 `●` 和一个绿色边条，底部状态也会显示 `左侧积木 ← xxx.rs`。
 
 项目面板里还有两个配合按钮：
@@ -188,7 +192,8 @@ rustc --edition 2021 generated.rs -o generated
 
 > **保真优先**：导入器内置「往返闸门」——任何积木若生成回去和原句不完全一致，
 > 就自动退化成原样积木。已实测把 v5.7 demo 全部 6 个 `.rs` 还原成积木再生成，
-> `cargo build` 仍然通过。代价是复杂项目里会有较多「原样 Rust」积木，这是刻意取舍。
+> `cargo build` 零错误零警告，`main.rs` 里原先整段文本框的函数现在都是可编辑的中文积木。
+> 保留下来的原样块主要是 `use` / `trait` / `enum` 这类暂无对应积木的顶层项。
 
 ---
 
@@ -278,7 +283,7 @@ FarShore-tool/
 │   ├── test_project.js      node tests/test_project.js（16 项，多文件 / Cargo 项目）
 │   ├── test_open_project.js node tests/test_open_project.js（16 项，按路径打开真实项目 / 工作区 JSON）
 │   ├── test_rust_source.js  node tests/test_rust_source.js（11 项，手改源码状态机）
-│   └── test_import.js       node tests/test_import.js（10 项，Rust → 积木保真 / 真实项目 cargo build）
+│   └── test_import.js       node tests/test_import.js（12 项，Rust → 积木保真 / 中文积木化 / 真实项目 cargo build）
 ├── vendor/             Blockly 9.3.3 离线包（Apache-2.0，原样分发）
 │   └── media/          本地图标 sprite（sprites.png / sprites.svg）
 └── README.md
@@ -292,7 +297,7 @@ node tests/test_compile.js     # 8/8 通过（单文件：健康检查 / 静态�
 node tests/test_project.js     # 16/16 通过（rustc 多文件 / Cargo 项目 / 入口 / 错误 / 路径穿越 / 上限）
 node tests/test_open_project.js# 16/16 通过（真实项目读取 / 工作区 JSON / 忽略 target / 入口推荐 / 拒绝跨站）
 node tests/test_rust_source.js # 11/11 通过（手改源码状态机 / 原样保留 / 恢复）
-node tests/test_import.js      # 10/10 通过（往返逐字一致 / 原样积木 / 括号配对 / v5.7 demo 全项目 cargo build）
+node tests/test_import.js      # 12/12 通过（往返逐字一致 / 中文积木化 / pub 与注释 / v5.7 demo 全项目 cargo build）
 rustc --edition 2021 demo.rs   # rc=0，零警告，运行输出：机器人已移动 / 达标 / 模拟结果=4.5，列表长度=3
 无头 Edge 打开 index.html      # 启动无 fatal，六个中文分类可读，五个 tab，状态徽章「已连接」
 无头 Edge 自动点「编译」        # 单文件编译成功 + 运行成功，输出完整显示在「编译输出」tab

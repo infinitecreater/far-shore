@@ -37,9 +37,36 @@
   ];
   var TYPE = [['自动推断', 'auto']].concat(RET.filter(function (o) { return o[1] !== 'none'; }));
   var DECL_TYPE = RET.filter(function (o) { return o[1] !== 'none'; });
+  var DERIVE = [
+    ['默认 Debug, Clone', 'Debug, Clone'],
+    ['克隆优先 Clone, Debug', 'Clone, Debug'],
+    ['不派生', '']
+  ];
   var VEC_TYPE = [
     ['小数 f64', 'f64'], ['整数 i32', 'i32'], ['文本 String', 'String']
   ];
+
+  /* 打开已有 Rust 项目时，源码里会出现下拉没预置的类型 / 派生属性。
+     Blockly 的 field_dropdown 持有这里的数组引用，直接 push 就能让
+     「之后新建的积木」多出选项；序列化装载自定义值也不受选项限制。
+     这样既能保住中文下拉，又不必把整个函数退化成「原样 Rust」大块。 */
+  function ensureExtras(types, derives) {
+    var out = { types: [], derives: [] };
+    (types || []).forEach(function (t) {
+      t = String(t == null ? '' : t).trim();
+      if (!t || t === 'none' || t === 'auto') return;
+      [RET, TYPE, DECL_TYPE].forEach(function (list) {
+        if (!list.some(function (o) { return o[1] === t; })) list.push(['其它 · ' + t, t]);
+      });
+      out.types.push(t);
+    });
+    (derives || []).forEach(function (d) {
+      d = String(d == null ? '' : d).trim();
+      if (!DERIVE.some(function (o) { return o[1] === d; })) DERIVE.push(['自定义 · ' + d, d]);
+      out.derives.push(d);
+    });
+    return out;
+  }
 
   /* 名称输入框：注册自定义字段，编辑时挂上 datalist 自动补全。
      注册失败就退化成普通的 field_input（功能完全一样，只是没有补全）。 */
@@ -52,18 +79,23 @@
       message0: '主程序（从这里开始跑）',
       message1: '执行 %1',
       args1: [{ type: 'input_statement', name: 'DO', check: 'rs_stmt' }],
+      message2: '注释 %1',
+      args2: [{ type: 'field_input', name: 'NOTE', text: '' }],
       previousStatement: 'rs_top', nextStatement: 'rs_top',
       colour: 290,
       tooltip: '程序入口 fn main() { ... }。整个文件有且只有一个，没放会自动补一个空的。'
     },
     {
       type: 'rs_fn',
-      message0: '定义函数 %1   返回 %2',
-      args0: [NAME('NAME', 'simulate'), { type: 'field_dropdown', name: 'RET', options: RET }],
+      message0: '定义函数 %1   返回 %2   公开 %3',
+      args0: [NAME('NAME', 'simulate'), { type: 'field_dropdown', name: 'RET', options: RET },
+              { type: 'field_checkbox', name: 'PUB', checked: false }],
       message1: '参数 %1',
       args1: [{ type: 'input_statement', name: 'PARAMS', check: 'rs_param' }],
       message2: '执行 %1',
       args2: [{ type: 'input_statement', name: 'DO', check: 'rs_stmt' }],
+      message3: '注释 %1',
+      args3: [{ type: 'field_input', name: 'NOTE', text: '' }],
       previousStatement: 'rs_top', nextStatement: 'rs_top',
       colour: 290,
       tooltip: '普通 Rust 函数 fn 名字(参数) -> 返回类型 { ... }。参数用「参数」积木一条条加。'
@@ -78,10 +110,14 @@
     },
     {
       type: 'rs_struct',
-      message0: '定义结构体 %1',
-      args0: [NAME('NAME', 'Robot')],
+      message0: '定义结构体 %1   公开 %2   派生 %3',
+      args0: [NAME('NAME', 'Robot'),
+              { type: 'field_checkbox', name: 'PUB', checked: false },
+              { type: 'field_dropdown', name: 'DERIVE', options: DERIVE }],
       message1: '字段 %1',
       args1: [{ type: 'input_statement', name: 'FIELDS', check: 'rs_field_def' }],
+      message2: '注释 %1',
+      args2: [{ type: 'field_input', name: 'NOTE', text: '' }],
       previousStatement: 'rs_top', nextStatement: 'rs_top',
       colour: 290,
       tooltip: 'struct 名字 { ... }，自动加 #[derive(Debug, Clone)]。'
@@ -100,25 +136,31 @@
       args0: [NAME('NAME', 'Robot')],
       message1: '方法 %1',
       args1: [{ type: 'input_statement', name: 'DO', check: 'rs_method' }],
+      message2: '注释 %1',
+      args2: [{ type: 'field_input', name: 'NOTE', text: '' }],
       previousStatement: 'rs_top', nextStatement: 'rs_top',
       colour: 290,
       tooltip: 'impl 名字 { ... }，里面只能放「方法」积木。'
     },
     {
       type: 'rs_method',
-      message0: '方法 %1   %2   返回 %3',
+      message0: '方法 %1   %2   返回 %3   公开 %4',
       args0: [
         NAME('NAME', 'step'),
         {
           type: 'field_dropdown', name: 'RECEIVER',
-          options: [['只读自身 &self', 'ref'], ['可改自身 &mut self', 'mutref']]
+          options: [['只读自身 &self', 'ref'], ['可改自身 &mut self', 'mutref'],
+                    ['无自身（关联函数）', 'none']]
         },
-        { type: 'field_dropdown', name: 'RET', options: RET }
+        { type: 'field_dropdown', name: 'RET', options: RET },
+        { type: 'field_checkbox', name: 'PUB', checked: false }
       ],
       message1: '额外参数 %1',
       args1: [{ type: 'input_statement', name: 'EXTRA', check: 'rs_param' }],
       message2: '执行 %1',
       args2: [{ type: 'input_statement', name: 'DO', check: 'rs_stmt' }],
+      message3: '注释 %1',
+      args3: [{ type: 'field_input', name: 'NOTE', text: '' }],
       previousStatement: 'rs_method', nextStatement: 'rs_method',
       colour: 300,
       tooltip: 'impl 里的方法。要改 self.x 就选「可改自身」。'
@@ -482,8 +524,9 @@
   }
 
   var API = {
-    DEFS: DEFS, define: define,
-    RET_OPTIONS: RET, TYPE_OPTIONS: TYPE, DECL_TYPE_OPTIONS: DECL_TYPE
+    DEFS: DEFS, define: define, ensureExtras: ensureExtras,
+    RET_OPTIONS: RET, TYPE_OPTIONS: TYPE, DECL_TYPE_OPTIONS: DECL_TYPE,
+    DERIVE_OPTIONS: DERIVE
   };
   global.FSBlocks = API;
   if (typeof module !== 'undefined' && module.exports) module.exports = API;

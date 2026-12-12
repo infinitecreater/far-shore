@@ -552,23 +552,37 @@
     });
   }
 
+  /** 积木上的「注释」字段：打开项目时保留 /// 文档注释，手填时自动补 // */
+  function noteLines(f, ind) {
+    var n = sv(f, 'NOTE', '');
+    if (!n) return [];
+    return String(n).split('\n').map(function (l) {
+      l = l.trim();
+      if (!l) return L(ind, '');
+      return L(ind, /^(\/\/|#\[)/.test(l) ? l : '// ' + l);
+    });
+  }
+
   function itemOf(node, ctx, ind) {
     var f = node.fields || {};
     switch (node.type) {
       case 'rs_main': {
         ctx.counts.mains++;
         var body = fnBody(node, ctx, ind, 'none', '', '');
-        return { kind: 'main', name: '__main', lines: [L(ind, 'fn main() {')].concat(body, [L(ind, '}')]) };
+        return { kind: 'main', name: '__main',
+          lines: noteLines(f, ind).concat([L(ind, 'fn main() {')], body, [L(ind, '}')]) };
       }
       case 'rs_fn': {
         var name = sv(f, 'NAME', '');
         if (!isIdent(name)) ctx.errors.push('函数名非法：' + rs(name));
         var params = withLegacyParams(node, ctx, 'PARAMS', 'PARAMS');
         var ret = sv(f, 'RET', 'none');
+        var pub = truthy(f.PUB) ? 'pub ' : '';
         ctx.counts.fns++;
-        var sig = 'fn ' + name + '(' + params + ')' + (ret !== 'none' ? ' -> ' + ret : '');
+        var sig = pub + 'fn ' + name + '(' + params + ')' + (ret !== 'none' ? ' -> ' + ret : '');
         return { kind: 'fn', name: name,
-          lines: [L(ind, sig + ' {')].concat(fnBody(node, ctx, ind, ret, '', params), [L(ind, '}')]) };
+          lines: noteLines(f, ind).concat([L(ind, sig + ' {')],
+                 fnBody(node, ctx, ind, ret, '', params), [L(ind, '}')]) };
       }
       case 'rs_struct': {
         var sname = sv(f, 'NAME', '');
@@ -581,7 +595,11 @@
         fields.forEach(function (fd) {
           if (fd.indexOf(':') < 0) ctx.errors.push('结构体字段应为 name: type —— ' + rs(fd));
         });
-        var out = [L(ind, '#[derive(Debug, Clone)]'), L(ind, 'struct ' + sname + ' {')];
+        var pub = truthy(f.PUB) ? 'pub ' : '';
+        var derive = sv(f, 'DERIVE', 'Debug, Clone');
+        var out = noteLines(f, ind);
+        if (derive) out.push(L(ind, '#[derive(' + derive + ')]'));
+        out.push(L(ind, pub + 'struct ' + sname + ' {'));
         fields.forEach(function (fd, i) {
           out.push(L(ind + '    ', fd + (i < fields.length - 1 ? ',' : '')));
         });
@@ -599,7 +617,7 @@
         nodes.forEach(function (m) {
           if (m.type !== 'rs_method') ctx.errors.push('「为 X 添加方法」里只能放「方法」积木，发现 ' + m.type);
         });
-        var lines = [L(ind, 'impl ' + iname + ' {')];
+        var lines = noteLines(f, ind).concat([L(ind, 'impl ' + iname + ' {')]);
         var seenM = {};
         nodes.filter(function (m) { return m.type === 'rs_method'; }).forEach(function (m) {
           var mf = m.fields || {};
@@ -608,12 +626,15 @@
           if (seenM[mname]) ctx.errors.push('impl ' + iname + ' 里方法名重复：' + mname);
           seenM[mname] = 1;
           ctx.counts.methods++;
-          var recv = sv(mf, 'RECEIVER', 'ref') === 'mutref' ? '&mut self' : '&self';
+          var rv = sv(mf, 'RECEIVER', 'ref');
+          var recv = rv === 'mutref' ? '&mut self' : (rv === 'none' ? '' : '&self');
           var extra = withLegacyParams(m, ctx, 'EXTRA', 'EXTRA');
           var mret = sv(mf, 'RET', 'none');
-          var msig = 'fn ' + mname + '(' + recv + (extra ? ', ' + extra : '') + ')' +
+          var mpub = truthy(mf.PUB) ? 'pub ' : '';
+          var args = recv + (extra ? (recv ? ', ' : '') + extra : '');
+          var msig = mpub + 'fn ' + mname + '(' + args + ')' +
             (mret !== 'none' ? ' -> ' + mret : '');
-          lines.push(L(ind + '    ', msig + ' {'));
+          lines = lines.concat(noteLines(mf, ind + '    '), [L(ind + '    ', msig + ' {')]);
           lines = lines.concat(fnBody(m, ctx, ind + '    ', mret, iname, extra));
           lines.push(L(ind + '    ', '}'));
         });
@@ -754,6 +775,7 @@
     topBlocks: topBlocks, allBlocks: allBlocks,
     valueOf: function (n, ctx) { return val(n, ctx || newCtx()).s; },
     stmtOf: function (n, ctx) { return stmt(n, ctx || newCtx(), ''); },
+    itemOf: function (n) { return itemOf(n, newCtx(), ''); },
     rs: rs, num: num, isIdent: isIdent, isPath: isPath
   };
   global.FSGen = API;

@@ -101,9 +101,12 @@ t('复杂真实 Rust 的每一个顶层片段都原样保住', function () {
   const imp = I.rustToState(HARD);
   const g = G.generate(imp.state);
   assert.strictEqual(g.report.ok, true, JSON.stringify(g.report.errors));
-  // 尾表达式 (w, 1, 2) 会被等价改写成 return (w, 1, 2);，比较时忽略这个关键字
+  // 尾表达式 (w, 1, 2) 会被等价改写成 return (w, 1, 2);，比较时忽略这个改写
   const canon = function (s) {
-    return norm(s).replace(/\breturn\b/g, '').replace(/;}/g, '}');
+    return norm(String(s)
+      .replace(/\breturn\s+([\s\S]*?);(?=\s*\})/g, '$1')
+      .replace(/\breturn\s+/g, '')
+      .replace(/;(?=\s*\})/g, ''));
   };
   const flat = canon(body(g.rust));
   I.splitTop(HARD).forEach(function (seg) {
@@ -120,32 +123,78 @@ t('往返保真闸门不会给 usize / 索引 / 元组返回类型乱加 as f64'
   assert.ok(g.rust.includes('#[derive(Clone, Debug)]'), '属性不能丢');
 });
 
-t('下拉不支持的返回类型：整段原样保留，括号配对也不会吞参数', function () {
+t('复杂返回类型拆成 rs_fn 并动态扩展下拉，括号配对不会吞参数', function () {
   const src = 'fn f() -> (World, usize, usize) { (World::new(), 1, 2) }\nfn main() {}';
   const imp = I.rustToState(src);
-  const raw = imp.state.blocks.blocks.find(function (b) { return b.type === 'rs_item_raw'; });
-  assert.ok(raw, '复杂返回类型应退化成原样积木');
-  assert.ok(raw.fields.CODE.includes('-> (World, usize, usize)'),
-    '返回类型被吞进参数了：' + raw.fields.CODE);
+  const fn = imp.state.blocks.blocks.find(function (b) { return b.type === 'rs_fn'; });
+  assert.ok(fn, '复杂返回类型应拆成 rs_fn，而不是整段文本框');
+  assert.strictEqual(fn.fields.RET, '(World, usize, usize)');
+  assert.ok(BLOCKS.RET_OPTIONS.some(function (o) { return o[1] === '(World, usize, usize)'; }),
+    '下拉选项没有动态补上该返回类型');
   const g = G.generate(imp.state);
   assert.ok(g.rust.includes('fn f() -> (World, usize, usize) {'));
   assert.strictEqual(g.report.ok, true, JSON.stringify(g.report.errors));
 });
 
-t('下拉不支持的参数类型不会被 Blockly 悄悄改成 f64', function () {
+t('下拉没预置的参数类型拆成 rs_param，不会被改成 f64', function () {
   const src = 'fn f(dir: &Path, n: usize) -> usize { n }\nfn main() {}';
   const imp = I.rustToState(src);
-  const raw = imp.state.blocks.blocks.find(function (b) { return b.type === 'rs_item_raw'; });
-  assert.ok(raw && raw.fields.CODE.includes('dir: &Path, n: usize'),
-    '参数类型没有原样保留');
+  const fn = imp.state.blocks.blocks.find(function (b) { return b.type === 'rs_fn'; });
+  assert.ok(fn, '应拆成 rs_fn');
+  const types = [];
+  let p = fn.inputs && fn.inputs.PARAMS && fn.inputs.PARAMS.block;
+  while (p) {
+    if (p.type === 'rs_param') types.push(p.fields.TYPE);
+    p = p.next && p.next.block;
+  }
+  assert.deepStrictEqual(types, ['&Path', 'usize'], '参数类型没有原样保留');
   const g = G.generate(imp.state);
   assert.ok(g.rust.includes('fn f(dir: &Path, n: usize) -> usize {'));
   assert.strictEqual(g.report.ok, true, JSON.stringify(g.report.errors));
 });
 
+t('pub / 文档注释 / 关联函数 self 不丢参数', function () {
+  const src = [
+    '/// 建一个新世界',
+    'pub fn new_world(seed: u64) -> World {',
+    '    World { seed }',
+    '}',
+    'impl World {',
+    '    /// 关联函数没有 self',
+    '    pub fn blank() -> Self { World::new(0) }',
+    '    pub fn tick(&mut self) { self.day += 1; }',
+    '}',
+    'fn main() {}'
+  ].join('\n');
+  const imp = I.rustToState(src);
+  const g = G.generate(imp.state);
+  assert.strictEqual(g.report.ok, true, JSON.stringify(g.report.errors));
+  assert.ok(g.rust.includes('/// 建一个新世界'), '文档注释丢了');
+  assert.ok(g.rust.includes('pub fn new_world(seed: u64) -> World'), 'pub / 参数丢了');
+  assert.ok(g.rust.includes('/// 关联函数没有 self'), 'impl 里方法注释丢了');
+  assert.ok(g.rust.includes('pub fn blank() -> Self'), '关联函数被误加 &self');
+  assert.ok(!g.rust.includes('fn blank(&self)'), '关联函数不该有自身参数');
+  assert.ok(g.rust.includes('pub fn tick(&mut self)'), '可变自身丢了');
+});
+
 /* ── 真实 v5.7 demo 项目：还原成积木后再生成，cargo build 必须通过 ── */
 const DEMO = path.resolve(__dirname, '..', '..', 'far-shore-v57-demo');
 if (fs.existsSync(path.join(DEMO, 'src')) && fs.existsSync(path.join(DEMO, 'Cargo.toml'))) {
+  t('v5.7 demo 的 main.rs 函数拆成中文积木，不再整段文本框', function () {
+    const src = fs.readFileSync(path.join(DEMO, 'src', 'main.rs'), 'utf8');
+    const imp = I.rustToState(src);
+    const tops = imp.state.blocks.blocks;
+    assert.ok(tops.filter(function (b) { return b.type === 'rs_fn'; }).length >= 6,
+      '函数积木太少：' + JSON.stringify(imp.stats));
+    // 文件头的 //! 说明属于纯注释，留成原样块是合理的；这里只查函数/结构体
+    const bigRaw = tops.filter(function (b) {
+      const c = b.type === 'rs_item_raw' ? (b.fields.CODE || '') : '';
+      return c.length > 200 && /\b(fn|struct|impl)\s/.test(c);
+    });
+    assert.strictEqual(bigRaw.length, 0, '还有整段函数退化成文本框：' +
+      (bigRaw[0] && bigRaw[0].fields.CODE || '').slice(0, 120));
+  });
+
   t('v5.7 demo 的每个 .rs 都能还原且生成器无错误', function () {
     const dir = path.join(DEMO, 'src');
     const names = fs.readdirSync(dir).filter(function (f) { return f.endsWith('.rs'); });
