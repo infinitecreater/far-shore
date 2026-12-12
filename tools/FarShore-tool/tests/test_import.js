@@ -177,22 +177,51 @@ t('pub / 文档注释 / 关联函数 self 不丢参数', function () {
   assert.ok(g.rust.includes('pub fn tick(&mut self)'), '可变自身丢了');
 });
 
+t('文件头 //! / use / mod / const 都有专门积木，不再是原样大块', function () {
+  const src = [
+    '//! 第一行说明',
+    '//!',
+    '//! 第二行说明',
+    'mod engine;',
+    'use std::path::{Path, PathBuf};',
+    'const SEED: u64 = 20261206;',
+    'fn main() { println!("{}", "ok"); }'
+  ].join('\n');
+  const imp = I.rustToState(src);
+  const types = imp.state.blocks.blocks.map(function (b) { return b.type; });
+  assert.deepStrictEqual(types.slice(0, 7),
+    ['rs_doc', 'rs_doc', 'rs_doc', 'rs_mod', 'rs_use', 'rs_const', 'rs_main'],
+    '文件头积木顺序不对：' + JSON.stringify(types));
+  assert.ok(!types.includes('rs_item_raw'), '不该出现原样顶层代码块');
+  const g = G.generate(imp.state);
+  assert.strictEqual(g.report.ok, true, JSON.stringify(g.report.errors));
+  assert.strictEqual(norm(body(g.rust)), norm(src), '文件头没有逐字保真');
+});
+
 /* ── 真实 v5.7 demo 项目：还原成积木后再生成，cargo build 必须通过 ── */
 const DEMO = path.resolve(__dirname, '..', '..', 'far-shore-v57-demo');
 if (fs.existsSync(path.join(DEMO, 'src')) && fs.existsSync(path.join(DEMO, 'Cargo.toml'))) {
-  t('v5.7 demo 的 main.rs 函数拆成中文积木，不再整段文本框', function () {
+  t('v5.7 demo 的 main.rs 全文件积木化：零个原样顶层代码块', function () {
     const src = fs.readFileSync(path.join(DEMO, 'src', 'main.rs'), 'utf8');
     const imp = I.rustToState(src);
     const tops = imp.state.blocks.blocks;
-    assert.ok(tops.filter(function (b) { return b.type === 'rs_fn'; }).length >= 6,
-      '函数积木太少：' + JSON.stringify(imp.stats));
-    // 文件头的 //! 说明属于纯注释，留成原样块是合理的；这里只查函数/结构体
-    const bigRaw = tops.filter(function (b) {
-      const c = b.type === 'rs_item_raw' ? (b.fields.CODE || '') : '';
-      return c.length > 200 && /\b(fn|struct|impl)\s/.test(c);
-    });
-    assert.strictEqual(bigRaw.length, 0, '还有整段函数退化成文本框：' +
-      (bigRaw[0] && bigRaw[0].fields.CODE || '').slice(0, 120));
+    const count = function (type) {
+      return tops.filter(function (b) { return b.type === type; }).length;
+    };
+    assert.ok(count('rs_fn') >= 6, '函数积木太少：' + JSON.stringify(imp.stats));
+    assert.strictEqual(count('rs_doc'), 8, '//! 说明没拆成注释积木');
+    assert.strictEqual(count('rs_mod'), 5, 'mod 声明没拆成模块积木');
+    assert.strictEqual(count('rs_use'), 2, 'use 声明没拆成引入积木');
+    assert.strictEqual(count('rs_const'), 2, 'const 声明没拆成常量积木');
+    assert.strictEqual(count('rs_item_raw'), 0,
+      '还有原样顶层代码块：' + tops.filter(function (b) { return b.type === 'rs_item_raw'; })
+        .map(function (b) { return (b.fields.CODE || '').slice(0, 80); }).join(' | '));
+    const g = G.generate(imp.state);
+    assert.strictEqual(g.report.ok, true, JSON.stringify(g.report.errors));
+    assert.ok(g.rust.indexOf('mod engine;') >= 0, 'mod 生成丢了');
+    assert.ok(g.rust.indexOf('use engine::{Command, World};') >= 0, 'use 生成丢了');
+    assert.ok(g.rust.indexOf('const SEED: u64 = 20261206;') >= 0, 'const 生成丢了');
+    assert.ok(g.rust.indexOf('//! FAR SHORE v5.7') >= 0, '//! 说明生成丢了');
   });
 
   t('v5.7 demo 的每个 .rs 都能还原且生成器无错误', function () {

@@ -75,6 +75,40 @@
   var DEFS = [
     /* ── ① 程序结构 ─────────────────────────────────────────────── */
     {
+      type: 'rs_doc',
+      message0: '注释 %1',
+      args0: [{ type: 'field_input', name: 'TEXT', text: '//! 说明' }],
+      previousStatement: 'rs_top', nextStatement: 'rs_top',
+      colour: 60,
+      tooltip: '文件顶部的 //! 或 // 说明。一行一个积木，生成器原样写回。'
+    },
+    {
+      type: 'rs_use',
+      message0: '引入 %1',
+      args0: [{ type: 'field_input', name: 'PATH', text: 'std::collections::BTreeMap' }],
+      previousStatement: 'rs_top', nextStatement: 'rs_top',
+      colour: 290,
+      tooltip: 'use 路径; —— 只填路径，分号由生成器补。'
+    },
+    {
+      type: 'rs_mod',
+      message0: '模块 %1',
+      args0: [NAME('NAME', 'engine')],
+      previousStatement: 'rs_top', nextStatement: 'rs_top',
+      colour: 290,
+      tooltip: 'mod engine; —— 引入同目录的 engine.rs 或 engine/mod.rs。'
+    },
+    {
+      type: 'rs_const',
+      message0: '常量 %1 类型 %2 值 %3',
+      args0: [NAME('NAME', 'SEED'),
+              { type: 'field_dropdown', name: 'TYPE', options: DECL_TYPE },
+              { type: 'field_input', name: 'VALUE', text: '1' }],
+      previousStatement: 'rs_top', nextStatement: 'rs_top',
+      colour: 290,
+      tooltip: 'const 名字: 类型 = 值; —— 只填名字和数字/表达式，不用写冒号与分号。'
+    },
+    {
       type: 'rs_main',
       message0: '主程序（从这里开始跑）',
       message1: '执行 %1',

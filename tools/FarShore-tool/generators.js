@@ -19,7 +19,7 @@
   'use strict';
 
   var VALUE_RE = /^rs_(number|int|bool|text|var|arith|compare|logic|not|call_expr|vec|cast|format|len|struct_lit|raw|field_get|join)$/;
-  var ITEM_RE  = /^rs_(main|fn|struct|impl|item_raw)$/;
+  var ITEM_RE  = /^rs_(main|fn|struct|impl|item_raw|mod|use|doc|const)$/;
   var HELPER_RE = /^rs_(param|field_def|field_set|item|join_text|join_value)$/;
   var NUMERIC  = { f64: 1, i32: 1, u32: 1, usize: 1 };
 
@@ -640,6 +640,33 @@
         });
         lines.push(L(ind, '}'));
         return { kind: 'impl', name: iname, lines: lines };
+      }
+      case 'rs_doc': {
+        var t = raw(f, 'TEXT', '');
+        var ls = String(t).split('\n').map(function (l) {
+          l = l.trim();
+          return L(ind, !l ? '' : (/^\/\//.test(l) ? l : '// ' + l));
+        });
+        return { kind: 'raw', name: '__doc', lines: ls };
+      }
+      case 'rs_use': {
+        var up = raw(f, 'PATH', '').trim().replace(/;$/, '');
+        if (!up) { ctx.errors.push('「引入」积木的路径不能为空'); return null; }
+        return { kind: 'raw', name: '__use_' + up,
+                 lines: [L(ind, 'use ' + up + ';')] };
+      }
+      case 'rs_mod': {
+        var mn = sv(f, 'NAME', '');
+        if (!isIdent(mn)) ctx.errors.push('模块名非法：' + rs(mn));
+        return { kind: 'raw', name: '__mod_' + mn,
+                 lines: [L(ind, 'mod ' + mn + ';')] };
+      }
+      case 'rs_const': {
+        var cn = sv(f, 'NAME', ''), ct = sv(f, 'TYPE', 'f64'), cv = raw(f, 'VALUE', '').trim();
+        if (!isIdent(cn)) ctx.errors.push('常量名非法：' + rs(cn));
+        if (!cv) ctx.errors.push('常量「' + cn + '」的值不能为空');
+        return { kind: 'raw', name: '__const_' + cn,
+                 lines: [L(ind, 'const ' + cn + ': ' + ct + ' = ' + cv + ';')] };
       }
       case 'rs_item_raw': {
         // 「打开项目」时没认出的顶层代码（use / mod / const / enum ...）：原样写回

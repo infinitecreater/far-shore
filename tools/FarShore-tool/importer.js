@@ -769,13 +769,27 @@
     ctx.items++;
     var hd = splitHeader(seg);
     if (hd.unsafe) return [rawItem(ctx, seg)];
-    var notes = [], derives = [];
+    var notes = [], derives = [], docs = [];
     hd.header.forEach(function (l) {
+      if (/^\/\/!/.test(l)) { docs.push(l); return; }
       var dm = /^#\[derive\(([\s\S]*)\)\]$/.exec(l);
       if (dm) derives.push(dm[1].trim());
       else notes.push(l);
     });
     var s = hd.body, hb = headBody(s), out = null;
+
+    // 文件头声明：//! 说明 / use / mod / const 都有专门积木，不再退化成原样块。
+    // use 路径里的 { } 会被 headBody 误当成代码块，所以必须在 hb 判断之前认。
+    var um = /^use\s+([\s\S]+?)\s*;\s*$/.exec(s);
+    if (um) out = [nb('rs_use', { PATH: um[1].trim() })];
+    if (!hb && !out) {
+      var mm = /^mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;\s*$/.exec(s);
+      if (mm) out = [nb('rs_mod', { NAME: mm[1] })];
+      var cm = /^const\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^=]+?)\s*=\s*([\s\S]+?)\s*;\s*$/.exec(s);
+      if (cm && DECL_TYPES().indexOf(cm[2].trim()) >= 0) {
+        out = [nb('rs_const', { NAME: cm[1], TYPE: cm[2].trim(), VALUE: cm[3].trim() })];
+      }
+    }
 
     if (hb) {
       if (/^fn\s+main\s*\(/.test(hb.head)) {
@@ -824,7 +838,8 @@
     }
     if (!out) return [rawItem(ctx, seg)];
     if (notes.length) out[0].fields.NOTE = notes.join('\n');
-    return itemGuard(out, seg, ctx);
+    var all = docs.map(function (l) { return nb('rs_doc', { TEXT: l }); }).concat(out);
+    return itemGuard(all, seg, ctx);
   }
   function rawItem(ctx, s) {
     ctx.raws++;
