@@ -9,6 +9,8 @@
   · POST /api/compile-project  -> { files:[{path,content}], entry, run } 整个项目编译
         项目里有 Cargo.toml 时走 cargo build / cargo run，
         否则用 rustc 按入口文件编译（同目录其它 .rs 由 mod 自动带上）
+  · POST /api/open-project     -> { path } 按本机绝对路径读入一个真实 Rust 项目
+        返回项目内相对路径的源码清单，可直接交给 /api/compile-project
   · GET  /...                 -> 顺带把本目录的静态文件也 serve 出来
 
 用法：
@@ -36,6 +38,13 @@ MAX_CODE = 200_000            # 单文件 /api/compile 源码上限
 MAX_PROJECT_FILES = 60       # 项目最多文件数
 MAX_FILE_BYTES = 200_000     # 项目单文件上限
 MAX_PROJECT_BYTES = 1_500_000  # 项目总大小上限
+MAX_WALK_ENTRIES = 4_000     # 打开项目时最多遍历的目录条目数（防止超大仓库卡死）
+# 读真实项目时跳过的目录：构建产物、版本库、编辑器缓存、隐藏目录
+SKIP_DIRS = {
+    'target', 'node_modules', 'dist', 'build', 'out', 'vendor',
+    '.git', '.svn', '.hg', '.idea', '.vscode', '.workbuddy', '__pycache__'
+}
+SOURCE_EXT = ('.rs', '.toml', '.lock')
 COMPILE_TIMEOUT = 40         # rustc 单文件编译超时（秒）
 PROJECT_TIMEOUT = 120        # cargo / 项目 rustc 超时（秒）
 RUN_TIMEOUT = 6              # 生成程序的运行超时（秒）
@@ -147,8 +156,24 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
+    @staticmethod
+    def _allowed_origin(origin):
+        """只放行同源（不带 Origin）、file://（null）与本机页面。"""
+        if not origin or origin == 'null':
+            return True
+        try:
+            return urlparse(origin).hostname in ('127.0.0.1', 'localhost', '::1')
+        except ValueError:
+            return False
+
     def _cors(self):
-        self.send_header('Access-Control-Allow-Origin', '*')
+        # 新增了「读本机磁盘项目」的接口，因此不再允许任意来源：
+        # 只放行本机页面（127.0.0.1 / localhost 任意端口）与 file:// 页面。
+        # 外站页面发来的跨域请求拿不到 Allow-Origin，浏览器会直接阻断。
+        origin = self.headers.get('Origin')
+        if origin and self._allowed_origin(origin):
+            self.send_header('Access-Control-Allow-Origin', origin)
+            self.send_header('Vary', 'Origin')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
         self.send_header('Access-Control-Allow-Headers', 'Content-Type')
         self.send_header('Cache-Control', 'no-store')
@@ -215,7 +240,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if path not in ('/api/compile', '/api/compile-project'):
+        if path not in ('/api/compile', '/api/compile-project', '/api/open-project'):
             return self._json({'ok': False, 'error': '未知接口'}, 404)
         try:
             length = int(self.headers.get('Content-Length', '0'))
@@ -238,14 +263,107 @@ class Handler(BaseHTTPRequestHandler):
             want_run = bool(body.get('run', True))
             return self._json(self._compile(code, want_run))
 
+        if path == '/api/open-project':
+            if not self._allowed_origin(self.headers.get('Origin')):
+                return self._json({'ok': False, 'error': '拒绝跨站调用「打开项目」接口'}, 403)
+            return self._json(self._open_project(body.get('path', '')))
+
         files = body.get('files')
         if not isinstance(files, list) or not files:
             return self._json({
                 'ok': False,
-                'error': '项目里没有文件。请先用「打开 .rs」或「打开项目文件夹」载入源码。'
+                'error': '项目里没有文件。请先用「打开项目」或「浏览文件夹」载入源码。'
             }, 400)
         want_run = bool(body.get('run', True))
         return self._json(self._compile_project(files, body.get('entry', ''), want_run))
+
+    def _open_project(self, path):
+        """按本机绝对路径读入一个真实 Rust 项目，返回项目内相对路径的源码清单。
+
+        只读、不写用户磁盘；跳过构建产物与隐藏目录；只收 .rs / .toml / .lock。
+        返回结构可以直接作为 /api/compile-project 的 files 使用。
+        """
+        t0 = time.time()
+        result = {'ok': False, 'ms': 0}
+
+        def fail(msg):
+            result['error'] = msg
+            result['ms'] = int((time.time() - t0) * 1000)
+            return result
+
+        if not isinstance(path, str) or not path.strip():
+            return fail('请填项目文件夹的绝对路径')
+        raw = path.strip().strip('"').strip("'")
+        try:
+            # 用 abspath 而非 resolve：Windows 上 resolve 会把用户名解析成
+            # 8.3 短名（ADMINI~1），返回给前端的「最近项目」会显得很怪。
+            root = Path(os.path.abspath(os.path.expanduser(raw)))
+        except Exception as e:
+            return fail('路径无法解析：' + str(e))
+        if not root.exists():
+            return fail('路径不存在：' + str(root))
+        if not root.is_dir():
+            return fail('这不是文件夹，请填项目根目录（不是单个文件）：' + str(root))
+
+        found, skipped, walked = [], 0, 0
+        try:
+            for base, dirs, files in os.walk(root):
+                # 原地裁剪：构建产物 / 版本库 / 编辑器缓存 / 隐藏目录一律不进
+                dirs[:] = [d for d in dirs
+                           if d not in SKIP_DIRS and not d.startswith('.')]
+                relbase = Path(base).relative_to(root)
+                for fn in files:
+                    walked += 1
+                    if walked > MAX_WALK_ENTRIES:
+                        return fail('目录条目超过 ' + str(MAX_WALK_ENTRIES) +
+                                    ' 个，请选更小的项目目录')
+                    if not fn.lower().endswith(SOURCE_EXT):
+                        continue
+                    full = Path(base) / fn
+                    rel = (relbase / fn).as_posix()
+                    try:
+                        if full.stat().st_size > MAX_FILE_BYTES:
+                            skipped += 1
+                            continue
+                        content = full.read_text(encoding='utf-8')
+                    except (OSError, UnicodeDecodeError):
+                        skipped += 1
+                        continue
+                    found.append((rel, content))
+        except OSError as e:
+            return fail('读取项目目录失败：' + str(e))
+
+        if not found:
+            return fail('这个文件夹里没有 .rs / Cargo.toml / Cargo.lock，看起来不是 Rust 项目')
+        found.sort(key=lambda x: (x[0].count('/'), x[0]))
+        if len(found) > MAX_PROJECT_FILES:
+            return fail('项目有 ' + str(len(found)) + ' 个源码文件，超过 ' +
+                        str(MAX_PROJECT_FILES) + ' 个上限（请清理 target/ 等产物后重试）')
+        total = sum(len(c.encode('utf-8')) for _, c in found)
+        if total > MAX_PROJECT_BYTES:
+            return fail('项目源码总大小超过 ' + str(MAX_PROJECT_BYTES) + ' 字节')
+
+        paths = [p for p, _ in found]
+        has_cargo = any(p == 'Cargo.toml' or p.endswith('/Cargo.toml') for p in paths)
+        entry = ''
+        for cand in ('src/main.rs', 'main.rs'):
+            if cand in paths:
+                entry = cand
+                break
+        if not entry:
+            entry = pick_entry(paths) or ''
+
+        result.update({
+            'ok': True,
+            'name': root.name,
+            'root': str(root),
+            'files': [{'path': p, 'content': c} for p, c in found],
+            'entry': entry,
+            'hasCargo': has_cargo,
+            'skipped': skipped,
+            'ms': int((time.time() - t0) * 1000)
+        })
+        return result
 
     def _compile(self, code, want_run):
         """单文件模式：积木生成的 generated.rs（保持原有行为，测试依赖它）。"""
@@ -415,16 +533,24 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    srv = ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
+    try:
+        srv = ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
+    except OSError as e:
+        # 端口被占用 / 无权限时给一句人话，而不是丢一串 traceback 让窗口闪退
+        print('无法启动编译服务：127.0.0.1:%d' % PORT, flush=True)
+        print('  原因：' + str(e), flush=True)
+        print('  多半是已经有一个服务在跑了 —— 直接打开 http://127.0.0.1:%d/ 即可。' % PORT, flush=True)
+        print('  想换端口：python serve.py 8888（页面加 ?port=8888）', flush=True)
+        return
     url = 'http://127.0.0.1:%d/' % PORT
     exe, ver = rustc_version()
     cexe, cver = cargo_version()
-    print('FarShore-tool 编译服务已启动：' + url)
-    print('  监听地址：127.0.0.1:%d（仅本机）' % PORT)
-    print('  rustc   ：' + (ver if exe else '未找到！编译按钮会提示安装 Rust 工具链'))
-    print('  cargo   ：' + (cver if cexe else '未找到（编译 Cargo 项目时才会用到）'))
-    print('  静态目录：' + str(ROOT))
-    print('  停止服务：Ctrl+C')
+    print('FarShore-tool 编译服务已启动：' + url, flush=True)
+    print('  监听地址：127.0.0.1:%d（仅本机）' % PORT, flush=True)
+    print('  rustc   ：' + (ver if exe else '未找到！编译按钮会提示安装 Rust 工具链'), flush=True)
+    print('  cargo   ：' + (cver if cexe else '未找到（编译 Cargo 项目时才会用到）'), flush=True)
+    print('  静态目录：' + str(ROOT), flush=True)
+    print('  停止服务：Ctrl+C', flush=True)
     if not NO_BROWSER:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
     try:

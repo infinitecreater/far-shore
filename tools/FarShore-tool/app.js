@@ -1,6 +1,8 @@
 /*!
- * app.js — 装配层：积木 -> 普通 Rust 源码预览 -> 复制 / 下载 / 一键编译 / 工作区存取。
- *          另有「项目文件」区：打开 .rs / 打开项目文件夹 -> 编辑 -> 编译整个项目。
+ * app.js — 装配层：积木 -> 可随意手改的普通 Rust 源码 -> 复制 / 下载 / 一键编译 / 工作区存取。
+ *          另有「项目文件」区：打开项目 / 浏览文件夹 / 打开 .rs -> 编辑 -> 编译整个项目。
+ *          Rust 源码手改层：rustOverride 不为 null 时，编译/复制/下载/加入项目都用手改内容，
+ *          积木变化不覆盖它；「恢复生成」清除覆盖，「从零写」直接给空 main。
  *
  * 两种打开方式：
  *   1) 双击 start.bat（推荐）：本机小服务 + http://127.0.0.1:8787/ ，「编译」按钮可用
@@ -148,6 +150,14 @@
     '  名称输入框带自动补全，敲一两个字母就能选已声明的名字。',
     '  类型、运算符、真假、接收者……全部下拉选，不用写 Rust 关键字。',
     '',
+    '【自由改代码】想直接写 Rust 也完全可以',
+    '  · 「Rust 源码」tab 是可编辑的源码框，生成的代码随便改、随便删、从零重写。',
+    '  · 改完后「编译」「复制」「下载 .rs」「加入生成源码」用的都是你改后的内容。',
+    '  · 「从零写」清空成一个空 main；「恢复生成」放弃手改、回到积木生成结果。',
+    '  · 手改源码会存 localStorage，刷新不丢；期间改积木不会覆盖你写的代码。',
+    '  · 左侧积木不会反向同步（不会把 Rust 反编译成积木），这是单向的。',
+    '  · Tab 键在源码框里插入缩进，Ctrl+Enter 直接编译当前代码。',
+    '',
     '【一键编译】',
     '  · 双击 start.bat 启动本机小服务（只监听 127.0.0.1，不联网），',
     '    浏览器会自动打开 http://127.0.0.1:8787/ 。',
@@ -159,9 +169,13 @@
     '    换到 start.bat（http://127.0.0.1:8787/）后旧工作区不会自动出现；',
     '    请先在旧方式里「导出工作区」，再在新页面「导入工作区」（会自动迁移旧积木）。',
     '',
-    '【打开 rust 文件 / 编译整个项目】',
-    '  · 「打开 .rs」可多选源码文件；「打开项目文件夹」会把整个目录里的',
-    '    .rs / Cargo.toml / Cargo.lock 一次读进「项目文件」tab。',
+    '【打开项目 / 编译整个项目】',
+    '  · 「打开项目」填本机项目文件夹的绝对路径（例如桌面上的 far-shore-v57-demo），',
+    '    服务会读入全部 .rs / Cargo.toml / Cargo.lock，自动跳过 target/、.git/ 等产物，',
+    '    并记住最近打开的项目，下次点一下就能再打开。需要 start.bat 起的服务。',
+    '  · 「浏览文件夹」是浏览器选目录的方式（不依赖服务），会自动剥掉顶层文件夹名，',
+    '    保证 Cargo.toml 落在项目根、能直接 cargo build。',
+    '  · 「打开 .rs」可多选源码文件；三种方式都会进「项目文件」tab。',
     '  · 「项目文件」tab 能逐个查看、直接改内容，还能新建 / 删除 / 保存 / 导入导出。',
     '  · 「编译项目」把整个项目交给本机服务：有 Cargo.toml 就 cargo build，',
     '    没有就按「入口」用 rustc 编译（同目录其它 .rs 通过 mod 自动带上）。',
@@ -210,11 +224,11 @@
     '  旧版本工作区会自动迁移到新的中文积木（参数/字段/列表项不再是一串文本）。',
     '',
     '扩展：blocks.js 加积木定义 + index.html 加 toolbox 项 + generators.js 加生成分支。',
-    '单测：node tests/run.js（纯 Node）；编译服务：node tests/test_compile.js。'
+    '单测：node tests/run.js（纯 Node）；编译服务：node tests/test_compile.js / test_project.js / test_open_project.js。'
   ].join('\n');
 
   var TABS = [
-    { id: 'rust', label: 'Rust 源码', sub: '生成的普通 Rust · 只用标准库', dl: 'generated.rs' },
+    { id: 'rust', label: 'Rust 源码', sub: '可直接编辑 · 编译/复制/下载都用改后的代码', dl: 'generated.rs' },
     { id: 'project', label: '项目文件', sub: '打开 / 编辑 .rs 与 Cargo.toml · 编译整个项目', dl: null },
     { id: 'output', label: '编译输出', sub: '点「编译」或「编译项目」看结果', dl: null },
     { id: 'report', label: '校验报告', sub: '积木层面的静态检查', dl: null },
@@ -234,12 +248,39 @@
   var workspace = null, active = 'rust', last = null, timer = null;
   var compileLog = '', serverInfo = '';
 
+  /* ── Rust 源码手改层（纯状态，可在 Node 下单测） ─────────────────
+     rustOverride === null  -> 用积木生成的 last.rust
+     否则                   -> 用手动编辑的源码；积木变化不会覆盖它        */
+  var RUST_STORE = 'far-shore-rust-source-v1';
+  var rustOverride = null;
+  function rustSource() {
+    return rustOverride !== null ? rustOverride : (last ? last.rust : '');
+  }
+  function rustIsEdited() { return rustOverride !== null; }
+  function rustSetSource(text) {
+    rustOverride = (text === null || text === undefined) ? null : String(text);
+    if (IN_BROWSER) {
+      try { localStorage.setItem(RUST_STORE, JSON.stringify(rustOverride)); } catch (e) { /* 隐私模式 */ }
+    }
+  }
+  function rustRestore() { rustSetSource(null); }
+  function rustLoadSource() {
+    if (!IN_BROWSER) return;
+    try {
+      var raw = localStorage.getItem(RUST_STORE);
+      if (raw === null) return;
+      var v = JSON.parse(raw);
+      rustOverride = (typeof v === 'string') ? v : null;
+    } catch (e) { rustOverride = null; }
+  }
+
   /* ── 项目文件区：与积木工作区独立，积木 → 项目是单向的 ───────────
      已有的 .rs 只做查看/编辑/编译，不会（也无法）反编译成积木。        */
   var projectFiles = [];      // [{ path, content }]，path 为项目内相对路径
   var projectCurrent = -1;    // 当前在编辑器里打开的下标
   var projectEntry = '';      // rustc 模式的入口文件
   var PROJECT_STORE = 'far-shore-project-v1';
+  var RECENT_STORE = 'far-shore-recent-projects-v1';  // 「打开项目」最近打开的本机路径
 
   var $ = function (id) { return document.getElementById(id); };
 
@@ -420,8 +461,9 @@
       j.mode === 'rustc' ? 'rustc 多文件（入口 ' + (j.entry || '自动') + '）' :
       '单文件 generated.rs'));
     out.push('编译命令：' + (j.command || 'rustc --edition 2021 generated.rs -o generated'));
+    out.push('源码来源：' + (report ? '积木生成' : '手动编辑（可直接在「Rust 源码」tab 改任意 Rust）'));
     out.push('积木校验：' + (report ? (report.ok ? '通过' :
-      report.errors.length + ' 个错误（仅供参考，以 rustc 为准）') : '未运行'));
+      report.errors.length + ' 个错误（仅供参考，以 rustc 为准）') : '未运行（手改模式下以 rustc 为准）'));
     out.push('');
     var c = j.compile || {};
     out.push('---- ① 编译阶段 ----');
@@ -489,11 +531,11 @@
     fetch(COMPILE_BASE + '/api/compile', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: last.rust, run: run })
+      body: JSON.stringify({ code: rustSource(), run: run })
     })
       .then(function (r) { return r.json(); })
       .then(function (j) {
-        compileLog = formatCompileLog(j, last.report);
+        compileLog = formatCompileLog(j, rustIsEdited() ? null : last.report);
         setStatus(j.ok ? '编译成功' + (j.run && j.run.ok ? '，程序已运行' : '') :
           '编译失败，请看「编译输出」', !j.ok);
       })
@@ -505,6 +547,102 @@
         btn.disabled = false;
         btn.textContent = '编译';
         render(); updateTabs();
+      });
+  }
+
+  /* ── 「打开项目」：按本机路径读入真实 Rust 项目 ────────────────── */
+  function recentProjects() {
+    try {
+      var a = JSON.parse(localStorage.getItem(RECENT_STORE) || '[]');
+      return Array.isArray(a)
+        ? a.filter(function (x) { return x && typeof x.path === 'string'; })
+        : [];
+    } catch (e) { return []; }
+  }
+  function pushRecent(path, name) {
+    var list = recentProjects().filter(function (x) { return x.path !== path; });
+    list.unshift({ path: path, name: name || path.split(/[\\/]/).pop() });
+    list = list.slice(0, 8);
+    try { localStorage.setItem(RECENT_STORE, JSON.stringify(list)); } catch (e) { /* 隐私模式忽略 */ }
+  }
+  function renderRecent() {
+    var box = $('dlg-recent');
+    if (!box) return;
+    box.innerHTML = '';
+    var list = recentProjects();
+    if (!list.length) return;
+    var title = document.createElement('div');
+    title.className = 'dlg-recent-title';
+    title.textContent = '最近打开（点一下直接打开）';
+    box.appendChild(title);
+    list.forEach(function (x) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = x.name + '  —  ' + x.path;
+      b.title = x.path;
+      b.onclick = function () {
+        $('dlg-path').value = x.path;
+        doOpenDiskProject();
+      };
+      box.appendChild(b);
+    });
+  }
+  function showOpenProjectDialog() {
+    if (!$('dlg-open')) return;
+    $('dlg-msg').textContent = '';
+    renderRecent();
+    $('dlg-open').hidden = false;
+    setTimeout(function () { $('dlg-path').focus(); }, 0);
+  }
+  function closeOpenProjectDialog() {
+    if ($('dlg-open')) $('dlg-open').hidden = true;
+  }
+  function doOpenDiskProject() {
+    var input = $('dlg-path'), msg = $('dlg-msg'), btn = $('dlg-ok');
+    var p = (input.value || '').trim();
+    if (!p) { msg.textContent = '请先填项目文件夹的绝对路径'; return; }
+    btn.disabled = true;
+    btn.textContent = '读取中…';
+    msg.textContent = '';
+    fetch(COMPILE_BASE + '/api/open-project', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: p })
+    })
+      .then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      })
+      .then(function (j) {
+        if (!j.ok || !Array.isArray(j.files)) {
+          throw new Error(j.error || '服务没有返回项目文件');
+        }
+        // 「打开项目」是切换项目：替换项目文件区（不改动磁盘上的任何文件）
+        projectFiles = j.files.map(function (f) {
+          return { path: f.path, content: f.content };
+        });
+        projectEntry = j.entry || '';
+        projectCurrent = projectFiles.length ? 0 : -1;
+        saveProjectStore();
+        pushRecent(j.root || p, j.name || p.split(/[\\/]/).pop());
+        active = 'project';
+        closeOpenProjectDialog();
+        render(); updateTabs();
+        setStatus('已打开项目「' + j.name + '」：' + projectFiles.length + ' 个文件'
+          + (j.skipped ? ' · 跳过 ' + j.skipped + ' 个' : '')
+          + (j.hasCargo ? ' · Cargo 项目' : ' · rustc 多文件')
+          + ' → 可点「编译项目」', false);
+      })
+      .catch(function (e) {
+        var offline = /Failed to fetch|NetworkError|Load failed|fetch/i.test(e.message || '');
+        msg.textContent = offline
+          ? '连不上本机服务：请双击 start.bat，再用 http://127.0.0.1:' + COMPILE_PORT + '/ 打开本工具。'
+          : '打开失败：' + e.message;
+        setStatus('打开项目失败：' + e.message, true);
+      })
+      .then(function () {
+        btn.disabled = false;
+        btn.textContent = '打开';
       });
   }
 
@@ -549,8 +687,8 @@
     if (!projectFiles.length) {
       var empty = document.createElement('div');
       empty.className = 'proj-empty';
-      empty.innerHTML = '还没有项目文件。<br><br>点顶栏「打开 .rs」选源码，<br>'
-        + '或「打开项目文件夹」整个读进来。<br><br>'
+      empty.innerHTML = '还没有项目文件。<br><br>点顶栏「打开项目」填本机路径，<br>'
+        + '或「浏览文件夹」整个读进来。<br><br>'
         + '也可以点「加入生成源码」<br>把积木生成的 Rust 放进来。';
       list.appendChild(empty);
     }
@@ -607,7 +745,14 @@
     wanted.forEach(function (f) {
       var reader = new FileReader();
       reader.onload = function () {
-        var p = (f.webkitRelativePath || f.name || '').replace(/\\/g, '/');
+        var raw = (f.webkitRelativePath || f.name || '').replace(/\\/g, '/');
+        // 浏览器选文件夹时 webkitRelativePath 会带一层顶层目录名，
+        // 例如 far-shore-v57-demo/src/main.rs。项目内路径必须以项目根为基准，
+        // 否则 Cargo.toml 会变成 far-shore-v57-demo/Cargo.toml，cargo build 找不到 manifest。
+        var p = raw;
+        if (f.webkitRelativePath && raw.indexOf('/') >= 0) {
+          p = raw.slice(raw.indexOf('/') + 1);
+        }
         addProjectFile(p, String(reader.result || ''));
         loaded++;
         if (--pending === 0) {
@@ -625,7 +770,8 @@
   }
   function projectSummary() {
     if (!projectFiles.length) {
-      return '【项目文件】空\n\n点顶栏「打开 .rs」或「打开项目文件夹」载入源码，\n'
+      return '【项目文件】空\n\n点顶栏「打开项目」填本机项目路径，\n'
+        + '或「浏览文件夹」/「打开 .rs」载入源码，\n'
         + '也可以点「加入生成源码」把积木生成的 Rust 放进来。';
     }
     var out = [];
@@ -643,7 +789,7 @@
   }
   function doCompileProject() {
     if (!projectFiles.length) {
-      setStatus('项目里没有文件，先「打开 .rs」或「打开项目文件夹」', true);
+      setStatus('项目里没有文件，先点「打开项目」或「浏览文件夹」', true);
       active = 'project'; render(); updateTabs();
       return;
     }
@@ -740,6 +886,7 @@
       workspace.addChangeListener(function () { schedule(); });
 
       bindUI();
+      rustLoadSource();
       loadProjectStore();
       refresh();
       checkServer();
@@ -777,12 +924,57 @@
     $('file-input').onchange = doImport;
     $('btn-compile').onclick = doCompile;
 
-    /* 打开 .rs / 打开项目文件夹 / 编译项目 */
+    /* Rust 源码 tab：随意手改 / 从零写 / 恢复积木生成 */
+    $('rust-editor').oninput = function () {
+      rustSetSource($('rust-editor').value);
+      var mode = $('rust-mode');
+      if (mode) {
+        mode.textContent = '已手动修改 · 编译用你的代码';
+        mode.className = 'rust-mode edited';
+      }
+      if ($('btn-rust-restore')) $('btn-rust-restore').hidden = false;
+      setStatus('源码已手动修改；「编译」「复制」「下载 .rs」都用你改后的代码', false);
+    };
+    $('rust-editor').onkeydown = function (e) {
+      if (e.key !== 'Tab' || e.ctrlKey || e.altKey || e.metaKey) return;
+      e.preventDefault();
+      var ed = $('rust-editor'), p = ed.selectionStart, q = ed.selectionEnd;
+      ed.value = ed.value.slice(0, p) + '    ' + ed.value.slice(q);
+      ed.selectionStart = ed.selectionEnd = p + 4;
+      ed.dispatchEvent(new Event('input'));
+    };
+    $('btn-rust-blank').onclick = function () {
+      if (rustIsEdited() && !confirm('当前手动修改的源码会被清空，确定从零写？')) return;
+      rustSetSource('fn main() {\n    \n}\n');
+      render();
+      var ed = $('rust-editor');
+      ed.focus(); ed.selectionStart = ed.selectionEnd = 'fn main() {\n    '.length;
+      setStatus('已清空源码，直接写任意 Rust 即可；点「恢复生成」可回到积木结果', false);
+    };
+    $('btn-rust-restore').onclick = function () {
+      if (rustIsEdited() && !confirm('放弃手动修改的源码，恢复为积木生成的代码？')) return;
+      rustRestore(); render();
+      setStatus('已恢复为积木生成的源码', false);
+    };
+
+    /* 打开项目 / 浏览文件夹 / 打开 .rs / 编译项目 */
     $('btn-open-rs').onclick = function () { $('file-rs').click(); };
     $('btn-open-project').onclick = function () { $('file-dir').click(); };
     $('file-rs').onchange = function (ev) { readProjectFiles(ev.target.files); ev.target.value = ''; };
     $('file-dir').onchange = function (ev) { readProjectFiles(ev.target.files); ev.target.value = ''; };
     $('btn-compile-project').onclick = doCompileProject;
+
+    /* 「打开项目」对话框 */
+    $('btn-open-disk-project').onclick = showOpenProjectDialog;
+    $('dlg-ok').onclick = doOpenDiskProject;
+    $('dlg-cancel').onclick = closeOpenProjectDialog;
+    $('dlg-open').onclick = function (e) {
+      if (e.target === $('dlg-open')) closeOpenProjectDialog();
+    };
+    $('dlg-path').onkeydown = function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); doOpenDiskProject(); }
+      else if (e.key === 'Escape') closeOpenProjectDialog();
+    };
 
     /* 项目文件面板内操作 */
     $('btn-proj-new').onclick = function () {
@@ -795,9 +987,10 @@
     };
     $('btn-proj-add-generated').onclick = function () {
       if (!last) return;
-      addProjectFile('generated.rs', last.rust);
+      addProjectFile('generated.rs', rustSource());
       renderProject(); render();
-      setStatus('已把积木生成的源码加入项目（generated.rs）', false);
+      setStatus('已把当前源码加入项目（generated.rs）' +
+        (rustIsEdited() ? '，含你的手动修改' : ''), false);
     };
     $('btn-proj-save').onclick = function () {
       if (projectCurrent < 0) return;
@@ -875,6 +1068,14 @@
   }
 
   function load(state, arrangeToo) {
+    // 换了工作区，手改源码对应的就是另一套积木了，让用户自己决定保不保留
+    if (rustIsEdited() && !confirm(
+      '工作区已更换。放弃手动修改的 Rust 源码、改用新积木生成的代码？\n' +
+      '（选「取消」则保留你手写的源码）')) {
+      // 保留手改
+    } else {
+      rustRestore();
+    }
     workspace.clear();
     Blockly.serialization.workspaces.load(state, workspace);
     if (arrangeToo || needsArrange(state)) arrange();
@@ -902,7 +1103,8 @@
       ' · impl ' + c.impls + ' · 方法 ' + c.methods +
       '   |   语句 ' + c.statements + ' · 值 ' + c.values + ' · 辅助 ' + c.helpers +
       '   |   ' + (r.ok ? '校验通过，可点「编译」' : r.errors.length + ' 个错误') +
-      ' · ' + r.warnings.length + ' 个提示',
+      ' · ' + r.warnings.length + ' 个提示' +
+      (rustIsEdited() ? '   |   源码为手动修改版，点「恢复生成」可同步积木' : ''),
       !r.ok
     );
   }
@@ -913,16 +1115,32 @@
     if (active === 'help') return HELP;
     if (active === 'project') return projectSummary();
     if (active === 'output') return compileLog || '（还没编译。点右上角「编译」/「编译项目」，或按 Ctrl+Enter。）';
-    return last.rust;
+    return rustSource();
   }
   function render() {
     if (!last) return;
     var isProj = (active === 'project');
-    $('preview').hidden = isProj;
+    var isRust = (active === 'rust');
+    $('preview').hidden = isProj || isRust;
     var pane = $('project-pane');
     if (pane) pane.hidden = !isProj;
+    var ed = $('rust-editor');
+    if (ed) {
+      ed.hidden = !isRust;
+      // 只在内容确实不同时赋值，避免打断输入光标
+      if (isRust && ed.value !== rustSource()) ed.value = rustSource();
+    }
+    // 源码 tab 专属的两个按钮与状态徽章
+    var blank = $('btn-rust-blank'), restore = $('btn-rust-restore'), mode = $('rust-mode');
+    if (blank) blank.hidden = !isRust;
+    if (restore) restore.hidden = !(isRust && rustIsEdited());
+    if (mode) {
+      mode.hidden = !isRust;
+      mode.textContent = rustIsEdited() ? '已手动修改 · 编译用你的代码' : '由积木生成';
+      mode.className = 'rust-mode' + (rustIsEdited() ? ' edited' : '');
+    }
     if (isProj) renderProject();
-    $('preview').textContent = currentText() || '（空）';
+    if (!isRust) $('preview').textContent = currentText() || '（空）';
     var t = TABS.filter(function (x) { return x.id === active; })[0] || TABS[0];
     $('tab-label').textContent = t.label;
     $('tab-sub').textContent = t.sub;
@@ -1026,7 +1244,10 @@
   // 供 Node 单测 / 浏览器控制台调试使用
   var API = {
     DEMO_STATE: DEMO_STATE, HELP: HELP, STORE: STORE, PROJECT_STORE: PROJECT_STORE,
-    migrateState: migrateState, collectNames: collectNames
+    RUST_STORE: RUST_STORE,
+    migrateState: migrateState, collectNames: collectNames,
+    rustSource: rustSource, rustIsEdited: rustIsEdited,
+    rustSetSource: rustSetSource, rustRestore: rustRestore
   };
   if (typeof window !== 'undefined') window.FSStudio = API;
   if (typeof module !== 'undefined' && module.exports) module.exports = API;

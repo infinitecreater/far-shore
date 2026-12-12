@@ -1,8 +1,8 @@
 # FarShore-tool
 
 **一个独立的、图形化的、中文积木 Rust 代码编辑器** —— 拖积木，实时生成**普通 Rust 源码**，
-点一下「编译」就能调用本机 `rustc` 编译并运行；也能「打开 .rs / 打开项目文件夹」，
-再用「编译项目」把整个 Cargo 或多文件项目交给本机 `cargo` / `rustc`。
+**生成的源码可以随意手改**（也能从零直接写 Rust），点一下「编译」就调用本机 `rustc` 编译并运行；
+还能「打开 .rs / 打开项目 / 浏览文件夹」，再用「编译项目」把整个 Cargo 或多文件项目交给本机 `cargo` / `rustc`。
 
 它不连游戏运行时、不读写 `data/`、不嵌进 `far-shore` 工程；生成的文件只用标准库，可以直接：
 
@@ -37,6 +37,10 @@ rustc --edition 2021 generated.rs -o generated
 > 浏览器本身不能调用 `rustc`，所以编译按钮需要这个本机服务。
 > 服务是 Python 标准库写的、零依赖、不联网、不对外暴露，按 `Ctrl+C` 停止。
 >
+> 重复双击 `start.bat` 不会报错：检测到 8787 已有服务在跑，会直接打开页面。
+> 服务异常退出时窗口**不会闪退**，会显示退出码和报错内容并停住等你按键。
+> 想换端口：`python serve.py 8888`，页面加 `?port=8888`。
+>
 > ⚠️ **localStorage 按来源隔离**：如果之前一直双击 `index.html`（`file://`）在用，
 > 换到 `start.bat`（`http://127.0.0.1:8787/`）后旧工作区不会自动出现。
 > 先在旧方式里点「导出工作区」存成 `.json`，再在新页面「导入工作区」
@@ -53,14 +57,32 @@ rustc --edition 2021 generated.rs -o generated
 | 导入 / 导出工作区 | `.json` 存/取积木状态，可提交到仓库做版本管理 |
 | 清空 | 清空工作区 |
 | 打开 .rs | 多选 `.rs` / `Cargo.toml` / `Cargo.lock` 读进「项目文件」tab |
-| 打开项目文件夹 | 把整个目录里的 `.rs` / `Cargo.toml` 一次读入（保留相对路径） |
+| 打开项目 | 填本机绝对路径，由编译服务读入真实 Rust 项目（记住最近项目） |
+| 浏览文件夹 | 浏览器选目录，读入全部 `.rs` / `Cargo.toml`（会剥掉顶层文件夹名） |
 | **编译项目** | 整个项目交给本机 `cargo`（有 Cargo.toml）或 `rustc` 多文件编译 |
-| **编译** | 只把积木生成的单文件 `generated.rs` 发给本机服务调 `rustc`（`Ctrl+Enter`） |
+| **编译** | 把「Rust 源码」tab 里**当前的源码**（含你的手改）发给本机服务调 `rustc`（`Ctrl+Enter`） |
 | 同时运行 | 编译成功后运行程序，把 stdout / stderr 显示在「编译输出」 |
-| 复制 / 下载 .rs | 拿走生成的 Rust 源码 |
+| 复制 / 下载 .rs | 拿走当前源码 |
+| 从零写 | 清空源码成一个空 `main`，直接手写任意 Rust |
+| 恢复生成 | 放弃手改，回到积木生成的代码 |
 
 五个 tab：**Rust 源码** / **项目文件** / **编译输出** / **校验报告** / **使用说明**。
-用法细节见 [§2.4 打开 rust 文件 / 编译整个项目](#24-打开-rust-文件--编译整个项目)。
+
+### 1.1 随意修改 Rust 源码
+
+「Rust 源码」tab **不再是只读预览，而是可编辑的源码框**：
+
+- 生成的代码可以直接改、删、重写，甚至点「**从零写**」清空后从零写任意 Rust；
+- 「**编译**」「复制」「下载 .rs」「加入生成源码」用的都是**你改后的内容**；
+- 副标题行有状态徽章：`由积木生成` / `已手动修改 · 编译用你的代码`；
+- 手改源码存 `localStorage`（`far-shore-rust-source-v1`），刷新页面不丢；
+- **手改期间动积木不会覆盖你写的代码**，要同步就点「恢复生成」；
+- 换工作区（载入示例 / 导入工作区 / 清空）时会问一次「保留还是放弃手改源码」；
+- 源码框里 `Tab` 插入 4 空格缩进，`Ctrl+Enter` 直接编译；
+- **单向**：不会把 Rust 反编译回积木；积木工作区和源码框各自独立保存。
+
+工具自身的代码也是纯文本：`blocks.js` 加积木、`index.html` 加工具箱项、
+`generators.js` 加生成分支，改完刷新页面即生效（见 §6 扩展点）。
 
 > 浏览器放大（125% / 150%）或窗口较窄时，页面自动切成上下布局，预览面板不会被挤出屏幕。
 
@@ -79,7 +101,7 @@ rustc --edition 2021 generated.rs -o generated
 
 安全与边界：
 
-- 只绑定 `127.0.0.1`，`Access-Control-Allow-Origin: *` 只为让 `file://` 页面也能调用
+- 只绑定 `127.0.0.1`；CORS 只放行本机来源与 `file://`（`null`），读盘接口还会主动拒绝跨站请求
 - 不用 shell，`subprocess` 传参数列表；临时目录用完即删
 - 编译 40s / 运行 6s 硬超时；源码长度上限 200 KB；静态目录禁止 `..` 穿越
 - 编译失败时把**rustc 原始报错**完整显示（含 `generated.rs:行号`），不吞信息
@@ -221,17 +243,19 @@ rustc --edition 2021 generated.rs -o generated
 
 ```
 FarShore-tool/
-├── index.html          页面 + 工具箱 + 编译/项目按钮 + 五个 tab + 项目文件面板（扩展点 1b）
-├── style.css           深色主题 + Blockly 亮色兜底覆盖 + 窄屏上下布局 + 项目面板
+├── index.html          页面 + 工具箱 + 编译/项目按钮 + 五个 tab + 可编辑源码框 + 项目面板（扩展点 1b）
+├── style.css           深色主题 + Blockly 亮色兜底覆盖 + 窄屏上下布局 + 源码框 / 项目面板
 ├── blocks.js           42 种中文积木定义 + 名称自动补全字段（扩展点 1a）
 ├── generators.js       纯 JSON -> 普通 Rust + 校验（扩展点 2 / 3）
-├── app.js              装配 / 编译交互 / 项目文件区 / 工作区迁移与导入导出 / DEMO_STATE
-├── serve.py            本机编译服务（/api/compile 单文件 + /api/compile-project 整个项目）
-├── start.bat           Windows 一键启动
+├── app.js              装配 / 手改源码状态机 / 编译交互 / 项目文件区 / 迁移与导入导出 / DEMO_STATE
+├── serve.py            本机编译服务（/api/compile 单文件 + /api/compile-project + /api/open-project）
+├── start.bat           Windows 一键启动（CRLF，端口占用 / 异常退出都有友好提示）
 ├── tests/
-│   ├── run.js             node tests/run.js（38 项）
-│   ├── test_compile.js    node tests/test_compile.js（8 项，单文件编译）
-│   └── test_project.js    node tests/test_project.js（16 项，多文件 / Cargo 项目）
+│   ├── run.js               node tests/run.js（38 项，生成器）
+│   ├── test_compile.js      node tests/test_compile.js（8 项，单文件编译）
+│   ├── test_project.js      node tests/test_project.js（16 项，多文件 / Cargo 项目）
+│   ├── test_open_project.js node tests/test_open_project.js（14 项，按路径打开真实项目）
+│   └── test_rust_source.js  node tests/test_rust_source.js（11 项，手改源码状态机）
 ├── vendor/             Blockly 9.3.3 离线包（Apache-2.0，原样分发）
 │   └── media/          本地图标 sprite（sprites.png / sprites.svg）
 └── README.md
@@ -240,14 +264,18 @@ FarShore-tool/
 已实跑的验证：
 
 ```bash
-node tests/run.js             # 38/38 通过
-node tests/test_compile.js    # 8/8 通过（单文件：健康检查 / 静态页 / 编译运行 / 编译失败 / CORS）
-node tests/test_project.js    # 16/16 通过（rustc 多文件 / Cargo 项目 / 入口 / 错误 / 路径穿越 / 上限）
-rustc --edition 2021 demo.rs  # rc=0，零警告，运行输出：机器人已移动 / 达标 / 模拟结果=4.5，列表长度=3
-无头 Edge 打开 index.html     # 启动无 fatal，六个中文分类可读，五个 tab，状态徽章「已连接」
-无头 Edge 自动点「编译」       # 单文件编译成功 + 运行成功，输出完整显示在「编译输出」tab
-无头 Edge 自动点「编译项目」   # 多文件项目编译成功 + 运行输出「浏览器项目=42」
-宽屏 1440px / 窄屏 760px      # 窄屏自动上下布局，项目面板工具条不换行、文件列表与编辑器均可见
+node tests/run.js              # 38/38 通过
+node tests/test_compile.js     # 8/8 通过（单文件：健康检查 / 静态页 / 编译运行 / 编译失败 / CORS）
+node tests/test_project.js     # 16/16 通过（rustc 多文件 / Cargo 项目 / 入口 / 错误 / 路径穿越 / 上限）
+node tests/test_open_project.js# 14/14 通过（真实项目读取 / 忽略 target / 入口推荐 / 拒绝跨站）
+node tests/test_rust_source.js # 11/11 通过（手改源码状态机 / 原样保留 / 恢复）
+rustc --edition 2021 demo.rs   # rc=0，零警告，运行输出：机器人已移动 / 达标 / 模拟结果=4.5，列表长度=3
+无头 Edge 打开 index.html      # 启动无 fatal，六个中文分类可读，五个 tab，状态徽章「已连接」
+无头 Edge 自动点「编译」        # 单文件编译成功 + 运行成功，输出完整显示在「编译输出」tab
+无头 Edge 自动点「编译项目」    # 多文件项目编译成功 + 运行输出「浏览器项目=42」
+无头 Edge 手改源码再编译        # 编的是手改内容，运行输出「手写代码生效=42」；切 tab / 刷新不丢
+无头 Edge 改积木后查手改源码    # 未被覆盖；「恢复生成」回到 1246 字节积木源码；「从零写」生效
+宽屏 1440px / 窄屏 760px       # 窄屏自动上下布局，项目面板工具条不换行、文件列表与编辑器均可见
 ```
 
 生成文件里**不会**出现：`crate::`、`World`、`Command::`、`DaySystem`、`hash64`、

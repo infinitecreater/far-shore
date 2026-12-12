@@ -17,7 +17,8 @@
     <button id="btn-clear">清空</button>
     <span class="sep"></span>
     <button id="btn-open-rs" title="打开一个或多个 .rs / Cargo.toml 文件">打开 .rs</button>
-    <button id="btn-open-project" title="选一个 Rust 项目文件夹，自动读入全部 .rs 与 Cargo.toml">打开项目文件夹</button>
+    <button id="btn-open-disk-project" title="填本机项目路径，直接读入磁盘上的真实 Rust 项目（需 start.bat 服务）">打开项目</button>
+    <button id="btn-open-project" title="用浏览器选一个项目文件夹，读入全部 .rs / Cargo.toml">浏览文件夹</button>
     <button id="btn-compile-project" title="编译整个项目：有 Cargo.toml 用 cargo，否则 rustc 按入口编译">编译项目</button>
     <span class="sep"></span>
     <button id="btn-compile" class="primary" title="Ctrl+Enter：只编译积木生成的单文件 generated.rs">编译</button>
@@ -38,7 +39,7 @@
   <section class="left">
     <div id="blocklyDiv"></div>
     <div class="hintbar" id="hintbar">
-      只填名字，其它全靠下拉和子积木；右侧实时生成【普通 Rust】，点「编译」直接调本机 rustc。
+      只填名字，其它全靠下拉和子积木；右侧生成的【普通 Rust】可直接改，点「编译」调本机 rustc。
     </div>
   </section>
 
@@ -46,12 +47,20 @@
     <div class="panel-head">
       <div id="tabs" class="tabs"></div>
       <div class="tools">
+        <button id="btn-rust-blank" title="清空源码，从零手写任意 Rust" hidden>从零写</button>
+        <button id="btn-rust-restore" title="放弃手动修改，恢复为积木生成的代码" hidden>恢复生成</button>
         <button id="btn-copy">复制</button>
         <button id="btn-download" class="primary">下载 .rs</button>
       </div>
     </div>
-    <div class="panel-sub"><span id="tab-label"></span> · <span id="tab-sub"></span></div>
+    <div class="panel-sub">
+      <span id="tab-label"></span> · <span id="tab-sub"></span>
+      <span id="rust-mode" class="rust-mode" hidden></span>
+    </div>
     <pre id="preview" class="preview"></pre>
+    <!-- Rust 源码 tab：可直接随意修改。编辑后的内容用于编译 / 复制 / 下载 / 加入项目 -->
+    <textarea id="rust-editor" class="rust-editor" spellcheck="false" wrap="off" hidden
+              placeholder="// 可以在这里直接写任意 Rust 代码，点「编译」即可运行"></textarea>
 
     <!-- 项目文件区：与积木工作区独立。已有的 .rs 不反编译成积木，积木 → 项目是单向的 -->
     <div id="project-pane" class="project-pane" hidden>
@@ -66,7 +75,7 @@
       </div>
       <div class="proj-body">
         <div class="proj-list" id="proj-list"></div>
-        <textarea id="proj-editor" spellcheck="false" placeholder="从顶栏「打开 .rs」或「打开项目文件夹」载入源码"></textarea>
+        <textarea id="proj-editor" spellcheck="false" placeholder="用顶栏「打开项目」「浏览文件夹」或「打开 .rs」载入源码"></textarea>
       </div>
       <div class="proj-foot">
         <span>入口</span>
@@ -80,6 +89,29 @@
 </main>
 
 <footer id="status" class="status">初始化中…</footer>
+
+<!-- 「打开项目」对话框：填本机绝对路径，由编译服务读盘 -->
+<div id="dlg-open" class="modal" hidden>
+  <div class="modal-box">
+    <div class="modal-title">打开本机 Rust 项目</div>
+    <p class="modal-desc">
+      填项目文件夹的<strong>绝对路径</strong>。本机服务会读入其中所有
+      <code>.rs</code> / <code>Cargo.toml</code> / <code>Cargo.lock</code>，
+      自动跳过 <code>target/</code>、<code>.git/</code> 等产物目录，
+      放进「项目文件」tab 后可立即点「编译项目」。<br>
+      只读，不会改动磁盘上的原文件；需要 <code>start.bat</code> 启动的服务。
+    </p>
+    <label class="modal-label" for="dlg-path">项目路径</label>
+    <input id="dlg-path" type="text" spellcheck="false" autocomplete="off"
+           placeholder="例如：C:\Users\Administrator\Desktop\far-shore-v57-demo">
+    <div id="dlg-recent" class="dlg-recent"></div>
+    <div id="dlg-msg" class="dlg-msg"></div>
+    <div class="modal-btns">
+      <button id="dlg-ok" class="primary">打开</button>
+      <button id="dlg-cancel">取消</button>
+    </div>
+  </div>
+</div>
 
 <!-- 名称输入框的自动补全候选，由 app.js 根据工作区实时更新 -->
 <datalist id="fs-name-list"></datalist>

@@ -71,12 +71,14 @@ async function main() {
       assert.ok(/cargo\s+\d/.test(j.cargo));
     });
 
-    await t('GET / 顶栏含「打开 .rs」「打开项目文件夹」「编译项目」', async function () {
+    await t('GET / 顶栏含「打开项目」「浏览文件夹」「打开 .rs」「编译项目」', async function () {
       const html = await (await fetch(BASE + '/')).text();
       assert.ok(html.includes('id="btn-open-rs"'));
       assert.ok(html.includes('id="btn-open-project"'));
+      assert.ok(html.includes('id="btn-open-disk-project"'));
       assert.ok(html.includes('id="btn-compile-project"'));
       assert.ok(html.includes('id="project-pane"'));
+      assert.ok(html.includes('id="dlg-open"'));
     });
 
     await t('rustc 多文件项目：mod 自动带上 helper.rs 并运行成功', async function () {

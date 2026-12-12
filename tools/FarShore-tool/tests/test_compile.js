@@ -111,16 +111,26 @@ async function main() {
       assert.strictEqual(j.run, null);
     });
 
-    await t('OPTIONS 预检带 CORS 头（file:// 打开时也能调用）', async function () {
-      const r = await fetch(BASE + '/api/compile', {
-        method: 'OPTIONS', headers: {
-          'Origin': 'null',
-          'Access-Control-Request-Method': 'POST',
-          'Access-Control-Request-Headers': 'content-type'
-        }
-      });
+    await t('OPTIONS 预检：file:// 放行、外站来源被拒绝', async function () {
+      const pre = function (origin) {
+        return fetch(BASE + '/api/compile', {
+          method: 'OPTIONS', headers: {
+            'Origin': origin,
+            'Access-Control-Request-Method': 'POST',
+            'Access-Control-Request-Headers': 'content-type'
+          }
+        });
+      };
+      const r = await pre('null');
       assert.strictEqual(r.status, 204);
-      assert.strictEqual(r.headers.get('access-control-allow-origin'), '*');
+      // 新增了读本机磁盘项目的接口，CORS 已从 * 收紧为仅本机来源 + file://
+      assert.strictEqual(r.headers.get('access-control-allow-origin'), 'null');
+      const local = await pre('http://127.0.0.1:' + PORT);
+      assert.strictEqual(local.headers.get('access-control-allow-origin'),
+        'http://127.0.0.1:' + PORT);
+      const evil = await pre('https://evil.example.com');
+      assert.strictEqual(evil.headers.get('access-control-allow-origin'), null,
+        '外站来源不应拿到 Allow-Origin');
     });
 
     await t('目录穿越被拒绝', async function () {
