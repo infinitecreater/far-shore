@@ -82,6 +82,13 @@ async function main() {
     'mod helper;\nfn main(){ println!("rustc-open={}", helper::v()); }');
   mkfile(path.join(rustcProj, 'helper.rs'), 'pub fn v()->i32 { 9 }');
 
+  // 带 .blockly.json 工作区文件的项目（打开项目时用它还原左侧积木）
+  const wsProj = path.join(tmp, 'ws-demo');
+  mkfile(path.join(wsProj, 'main.rs'), 'fn main(){ println!("ws=1"); }');
+  mkfile(path.join(wsProj, 'logic.blockly.json'),
+    JSON.stringify({ blocks: { languageVersion: 0, blocks: [{ type: 'rs_main' }] }, variables: [] }));
+  mkfile(path.join(wsProj, 'ordinary.json'), '{"hello":1}');
+
   const emptyDir = path.join(tmp, 'empty');
   fs.mkdirSync(emptyDir, { recursive: true });
 
@@ -140,6 +147,25 @@ async function main() {
       assert.ok(!paths.some(function (p) { return p.indexOf('.git/') === 0; }));
       assert.ok(!paths.some(function (p) { return p.endsWith('.md'); }));
       assert.strictEqual(opened.skipped, 0);
+    });
+
+    await t('工作区 .blockly.json 会被读入，普通 .json 被跳过', async function () {
+      const j = await openProject(wsProj);
+      assert.strictEqual(j.ok, true, JSON.stringify(j));
+      const paths = j.files.map(function (f) { return f.path; });
+      assert.ok(paths.includes('logic.blockly.json'), '没读到工作区文件：' + paths.join(','));
+      assert.ok(!paths.includes('ordinary.json'), '普通 .json 不该混进项目');
+      const ws = j.files.filter(function (f) { return f.path === 'logic.blockly.json'; })[0];
+      assert.ok(JSON.parse(ws.content).blocks.blocks.length === 1, '工作区内容不对');
+      assert.strictEqual(j.entry, 'main.rs');
+    });
+
+    await t('工作区 JSON 随项目一起提交编译时不会干扰 rustc', async function () {
+      const j = await openProject(wsProj);
+      const c = await compile(j.files, j.entry, true);
+      assert.strictEqual(c.ok, true, JSON.stringify(c));
+      assert.strictEqual(c.mode, 'rustc');
+      assert.ok((c.run && c.run.stdout || '').includes('ws=1'));
     });
 
     await t('打开 → 编译闭环：Cargo 项目编译并运行出结果', async function () {

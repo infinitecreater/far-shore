@@ -62,10 +62,12 @@
     <textarea id="rust-editor" class="rust-editor" spellcheck="false" wrap="off" hidden
               placeholder="// 可以在这里直接写任意 Rust 代码，点「编译」即可运行"></textarea>
 
-    <!-- 项目文件区：与积木工作区独立。已有的 .rs 不反编译成积木，积木 → 项目是单向的 -->
-    <div id="project-pane" class="project-pane" hidden>
+  <!-- 项目文件区：点开文件即在左侧工作区显示对应积木 -->
+  <div id="project-pane" class="project-pane" hidden>
       <div class="proj-bar">
         <button id="btn-proj-new">新建</button>
+        <button id="btn-proj-to-blocks" title="把当前 .rs 文件转成积木，显示在左侧工作区">生成积木</button>
+        <button id="btn-proj-from-blocks" title="把当前 Rust 源码写回当前项目文件（只改浏览器里的副本）">写回文件</button>
         <button id="btn-proj-add-generated">加入生成源码</button>
         <button id="btn-proj-save">保存当前</button>
         <button id="btn-proj-remove">删除</button>
@@ -82,7 +84,7 @@
         <select id="proj-entry"></select>
         <span id="proj-mode"></span>
         <span class="proj-meta" id="proj-meta"></span>
-        <span class="proj-note">.rs 不反编译成积木 · 积木 → 项目单向</span>
+        <span class="proj-note">点开 .rs / .blockly.json 即在左侧显示积木 · 认不出的语法用「原样 Rust」积木保留</span>
       </div>
     </div>
   </section>
@@ -96,10 +98,11 @@
     <div class="modal-title">打开本机 Rust 项目</div>
     <p class="modal-desc">
       填项目文件夹的<strong>绝对路径</strong>。本机服务会读入其中所有
-      <code>.rs</code> / <code>Cargo.toml</code> / <code>Cargo.lock</code>，
-      自动跳过 <code>target/</code>、<code>.git/</code> 等产物目录，
-      放进「项目文件」tab 后可立即点「编译项目」。<br>
-      只读，不会改动磁盘上的原文件；需要 <code>start.bat</code> 启动的服务。
+      <code>.rs</code> / <code>Cargo.toml</code> / <code>Cargo.lock</code> / <code>.blockly.json</code>，
+      自动跳过 <code>target/</code>、<code>.git/</code> 等产物目录。<br>
+      打开后会把入口文件直接还原成<strong>左侧工作区的积木</strong>；
+      点「项目文件」里的任意 .rs 也会切换左侧积木。认不出的语法用「原样 Rust」积木保留，代码不会丢。<br>
+      之后可立即点「编译项目」。只读，不会改动磁盘上的原文件；需要 <code>start.bat</code> 启动的服务。
     </p>
     <label class="modal-label" for="dlg-path">项目路径</label>
     <input id="dlg-path" type="text" spellcheck="false" autocomplete="off"
@@ -264,6 +267,12 @@
       <value name="VALUE"><shadow type="rs_int"><field name="NUM">1</field></shadow></value>
     </block>
   </category>
+
+  <category name="⑦ 原样 Rust" colour="60">
+    <block type="rs_item_raw"></block>
+    <block type="rs_stmt_raw"></block>
+    <block type="rs_raw"></block>
+  </category>
 </xml>
 
 <!-- Blockly 9.3.3 离线内置；加载顺序不能改（Msg 垫片必须在 msg_en.js 之前） -->
@@ -273,6 +282,7 @@
 <script src="vendor/blocks_compressed.js"></script>
 <script src="blocks.js"></script>
 <script src="generators.js"></script>
+<script src="importer.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

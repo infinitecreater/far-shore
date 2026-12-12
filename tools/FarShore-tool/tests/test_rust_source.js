@@ -66,8 +66,8 @@ t('手改源码存储 key 独立，不复用工作区 key', function () {
   assert.notStrictEqual(A.RUST_STORE, A.PROJECT_STORE);
 });
 
-t('HELP 里写清了自由改代码、从零写、恢复生成、单向约束', function () {
-  ['自由改代码', '从零写', '恢复生成', '单向', 'Tab 键'].forEach(function (k) {
+t('HELP 里写清了自由改代码、从零写、恢复生成、项目文件还原积木', function () {
+  ['自由改代码', '从零写', '恢复生成', '原样 Rust', '写回文件', '.blockly.json', 'Tab 键'].forEach(function (k) {
     assert.ok(A.HELP.includes(k), 'HELP 缺少 ' + k);
   });
 });

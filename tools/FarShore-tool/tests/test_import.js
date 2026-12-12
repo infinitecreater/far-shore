@@ -1,0 +1,189 @@
+/*!
+ * tests/test_import.js — Rust → 积木反向导入器测试
+ *   node tests/test_import.js
+ *
+ * 纯 Node，不需要浏览器，也不需要起服务。
+ * 覆盖：工作区 JSON 识别 / 生成器往返保真 / 原样 Rust 积木 /
+ *       函数签名括号配对 / 真实 v5.7 demo 项目还原后 cargo build 通过。
+ */
+'use strict';
+
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const cp = require('child_process');
+
+const G = require('../generators.js');
+const A = require('../app.js');
+const BLOCKS = require('../blocks.js');
+const I = require('../importer.js');
+
+let pass = 0, fail = 0;
+function t(name, fn) {
+  try { fn(); pass++; console.log('  PASS  ' + name); }
+  catch (e) { fail++; console.log('  FAIL  ' + name + ' -> ' + e.message); }
+}
+function norm(s) { return String(s || '').replace(/\s+/g, ''); }
+function body(rust) {
+  return rust.split('\n').filter(function (l) {
+    const x = l.trim();
+    return x && !/^\/\/ ={10,}|^\/\/ FarShore-tool|^\/\/ 仅用标准库|^\/\/ 编译：|^\/\/ 运行：|^#!\[allow\(/.test(x);
+  }).join('\n');
+}
+
+console.log('== FarShore-tool · Rust → 积木反向导入 ==');
+
+t('isWorkspaceJson 只认真正的 Blockly 工作区 JSON', function () {
+  assert.strictEqual(I.isWorkspaceJson(JSON.stringify(A.DEMO_STATE)), true);
+  assert.strictEqual(I.isWorkspaceJson('{"blocks":{"blocks":[]}}'), true);
+  assert.strictEqual(I.isWorkspaceJson('{"hello":1}'), false);
+  assert.strictEqual(I.isWorkspaceJson('fn main() {}'), false);
+});
+
+t('内置示例：生成器 → 导入器 → 生成器，源码逐字一致', function () {
+  const a = G.generate(A.DEMO_STATE);
+  const imp = I.rustToState(a.rust);
+  const b = G.generate(imp.state);
+  assert.strictEqual(a.rust, b.rust);
+  assert.strictEqual(b.report.ok, true, JSON.stringify(b.report.errors));
+  assert.ok(imp.stats.items >= 4, '顶层项太少：' + JSON.stringify(imp.stats));
+  assert.ok(imp.stats.statements >= 16, '语句太少：' + JSON.stringify(imp.stats));
+});
+
+t('导入后的积木类型都是已注册的类型', function () {
+  const known = {};
+  BLOCKS.DEFS.forEach(function (d) { known[d.type] = 1; });
+  const imp = I.rustToState(G.generate(A.DEMO_STATE).rust);
+  function walk(n) {
+    if (!n) return;
+    assert.ok(known[n.type], '未注册的积木类型：' + n.type);
+    Object.keys(n.inputs || {}).forEach(function (k) {
+      const v = n.inputs[k]; walk(v.block || v.shadow);
+    });
+    walk(n.next && n.next.block);
+  }
+  imp.state.blocks.blocks.forEach(walk);
+});
+
+t('积木定义里有「原样 Rust 代码 / 原样 Rust 语句」两种兜底积木', function () {
+  const types = BLOCKS.DEFS.map(function (d) { return d.type; });
+  assert.ok(types.includes('rs_item_raw'), '缺少 rs_item_raw');
+  assert.ok(types.includes('rs_stmt_raw'), '缺少 rs_stmt_raw');
+  const html = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
+  assert.ok(/<block type="rs_item_raw">/.test(html), '工具箱没放 rs_item_raw');
+  assert.ok(/<block type="rs_stmt_raw">/.test(html), '工具箱没放 rs_stmt_raw');
+  assert.ok(html.indexOf('importer.js') >= 0, 'index.html 没加载 importer.js');
+});
+
+const HARD = [
+  'use std::collections::{BTreeMap, BTreeSet};',
+  'const SEED: u64 = 20261206;',
+  'pub fn pick(w: &World, key: &str, choices: &[&\'static str]) -> &\'static str {',
+  '    let i = (hash64(w.seed, w.day, id64(key), 0) as usize) % choices.len();',
+  '    choices[i]',
+  '}',
+  'fn run_demo(dir: &Path) -> (World, usize, usize) {',
+  '    let w = build_world(SEED, dir);',
+  '    (w, 1, 2)',
+  '}',
+  '#[derive(Clone, Debug)]',
+  'pub struct Robot { pub x: f64, pub y: f64 }',
+  'impl Robot {',
+  '    pub fn reset(&mut self) { self.x = 0.0; }',
+  '}',
+  'fn main() {',
+  '    println!("{}", "打开项目不丢代码");',
+  '}'
+].join('\n');
+
+t('复杂真实 Rust 的每一个顶层片段都原样保住', function () {
+  const imp = I.rustToState(HARD);
+  const g = G.generate(imp.state);
+  assert.strictEqual(g.report.ok, true, JSON.stringify(g.report.errors));
+  // 尾表达式 (w, 1, 2) 会被等价改写成 return (w, 1, 2);，比较时忽略这个关键字
+  const canon = function (s) {
+    return norm(s).replace(/\breturn\b/g, '').replace(/;}/g, '}');
+  };
+  const flat = canon(body(g.rust));
+  I.splitTop(HARD).forEach(function (seg) {
+    assert.ok(flat.includes(canon(seg)), '丢掉了：' + seg.slice(0, 90));
+  });
+});
+
+t('往返保真闸门不会给 usize / 索引 / 元组返回类型乱加 as f64', function () {
+  const imp = I.rustToState(HARD);
+  const g = G.generate(imp.state);
+  assert.ok(g.rust.includes('fn run_demo(dir: &Path) -> (World, usize, usize)'));
+  assert.ok(!g.rust.includes('as f64) % choices'), '别把 usize 取模改成 f64');
+  assert.ok(g.rust.includes('pub fn reset(&mut self)'), 'pub fn 不能退化成 fn');
+  assert.ok(g.rust.includes('#[derive(Clone, Debug)]'), '属性不能丢');
+});
+
+t('下拉不支持的返回类型：整段原样保留，括号配对也不会吞参数', function () {
+  const src = 'fn f() -> (World, usize, usize) { (World::new(), 1, 2) }\nfn main() {}';
+  const imp = I.rustToState(src);
+  const raw = imp.state.blocks.blocks.find(function (b) { return b.type === 'rs_item_raw'; });
+  assert.ok(raw, '复杂返回类型应退化成原样积木');
+  assert.ok(raw.fields.CODE.includes('-> (World, usize, usize)'),
+    '返回类型被吞进参数了：' + raw.fields.CODE);
+  const g = G.generate(imp.state);
+  assert.ok(g.rust.includes('fn f() -> (World, usize, usize) {'));
+  assert.strictEqual(g.report.ok, true, JSON.stringify(g.report.errors));
+});
+
+t('下拉不支持的参数类型不会被 Blockly 悄悄改成 f64', function () {
+  const src = 'fn f(dir: &Path, n: usize) -> usize { n }\nfn main() {}';
+  const imp = I.rustToState(src);
+  const raw = imp.state.blocks.blocks.find(function (b) { return b.type === 'rs_item_raw'; });
+  assert.ok(raw && raw.fields.CODE.includes('dir: &Path, n: usize'),
+    '参数类型没有原样保留');
+  const g = G.generate(imp.state);
+  assert.ok(g.rust.includes('fn f(dir: &Path, n: usize) -> usize {'));
+  assert.strictEqual(g.report.ok, true, JSON.stringify(g.report.errors));
+});
+
+/* ── 真实 v5.7 demo 项目：还原成积木后再生成，cargo build 必须通过 ── */
+const DEMO = path.resolve(__dirname, '..', '..', 'far-shore-v57-demo');
+if (fs.existsSync(path.join(DEMO, 'src')) && fs.existsSync(path.join(DEMO, 'Cargo.toml'))) {
+  t('v5.7 demo 的每个 .rs 都能还原且生成器无错误', function () {
+    const dir = path.join(DEMO, 'src');
+    const names = fs.readdirSync(dir).filter(function (f) { return f.endsWith('.rs'); });
+    assert.ok(names.length >= 5, '项目文件太少');
+    names.forEach(function (f) {
+      const src = fs.readFileSync(path.join(dir, f), 'utf8');
+      const imp = I.rustToState(src);
+      const g = G.generate(imp.state);
+      assert.strictEqual(g.report.ok, true, f + '：' + JSON.stringify(g.report.errors));
+      assert.ok(imp.stats.items > 0, f + '：没解析出顶层项');
+    });
+  });
+
+  t('v5.7 demo 全项目：Rust → 积木 → Rust 后 cargo build 仍通过', function () {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'farshore-import-'));
+    try {
+      fs.mkdirSync(path.join(out, 'src'));
+      const dir = path.join(DEMO, 'src');
+      fs.readdirSync(dir).filter(function (f) { return f.endsWith('.rs'); }).forEach(function (f) {
+        const src = fs.readFileSync(path.join(dir, f), 'utf8');
+        const rust = G.generate(I.rustToState(src).state).rust;
+        fs.writeFileSync(path.join(out, 'src', f), rust);
+      });
+      fs.copyFileSync(path.join(DEMO, 'Cargo.toml'), path.join(out, 'Cargo.toml'));
+      const r = cp.spawnSync('cargo',
+        ['build', '--quiet', '--manifest-path', path.join(out, 'Cargo.toml')],
+        { encoding: 'utf8', cwd: out,
+          env: Object.assign({}, process.env, { CARGO_MANIFEST_DIR: out }) });
+      assert.strictEqual(r.status, 0,
+        '还原后编译失败：' + ((r.stderr || '') + (r.stdout || '')).split('\n')
+          .filter(function (l) { return /^error/.test(l); }).slice(0, 5).join(' | '));
+    } finally {
+      fs.rmSync(out, { recursive: true, force: true });
+    }
+  });
+} else {
+  console.log('  SKIP  v5.7 demo 项目不在同级目录，跳过真实项目编译');
+}
+
+console.log('  ----  ' + pass + '/' + (pass + fail) + ' 通过');
+process.exit(fail ? 1 : 0);

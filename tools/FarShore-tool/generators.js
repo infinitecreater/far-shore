@@ -19,7 +19,7 @@
   'use strict';
 
   var VALUE_RE = /^rs_(number|int|bool|text|var|arith|compare|logic|not|call_expr|vec|cast|format|len|struct_lit|raw|field_get|join)$/;
-  var ITEM_RE  = /^rs_(main|fn|struct|impl)$/;
+  var ITEM_RE  = /^rs_(main|fn|struct|impl|item_raw)$/;
   var HELPER_RE = /^rs_(param|field_def|field_set|item|join_text|join_value)$/;
   var NUMERIC  = { f64: 1, i32: 1, u32: 1, usize: 1 };
 
@@ -344,7 +344,9 @@
 
       case 'rs_len': {
         var lv = val(inp(node, 'VALUE'), ctx);
-        if (lv.t !== '?' && lv.t !== 'String' && !/^Vec/.test(lv.t)) {
+        if (lv.t !== '?' && lv.t !== 'String' && !/^Vec/.test(lv.t) && NUMERIC[lv.t]) {
+          // 数字上取长度才会编译失败；数组切片 / &[T] 之类的 .len() 是合法 Rust，
+          // 「打开项目」反向导入时经常遇到，别误报成错误。
           ctx.errors.push('.len() 的操作数应是 Vec / String，实际 ' + lv.t);
         }
         return { s: '((' + lv.s + ').len() as f64)', t: 'f64' };
@@ -491,6 +493,12 @@
       case 'rs_comment':
         return [L(ind, '// ' + raw(f, 'TEXT', '').replace(/\r?\n/g, ' '))];
 
+      case 'rs_stmt_raw': {
+        // 「打开项目」时没认出的语句：原样写回，绝不静默丢代码
+        var sr = raw(f, 'CODE', '').replace(/\s+$/, '');
+        return sr ? sr.split('\n').map(function (line) { return ind + line; }) : [];
+      }
+
       default:
         if (ITEM_RE.test(node.type) || node.type === 'rs_method') {
           ctx.errors.push(node.type + ' 是顶层/方法积木，不能放进函数体：请放到最外层，或放进「为 X 添加方法」里');
@@ -612,6 +620,11 @@
         lines.push(L(ind, '}'));
         return { kind: 'impl', name: iname, lines: lines };
       }
+      case 'rs_item_raw': {
+        // 「打开项目」时没认出的顶层代码（use / mod / const / enum ...）：原样写回
+        var ir = raw(f, 'CODE', '').replace(/\s+$/, '');
+        return ir ? { kind: 'raw', name: '__raw', lines: ir.split('\n') } : null;
+      }
       default:
         ctx.errors.push('顶层积木 ' + node.type + ' 不能直接放在最外层，请放进主程序 / 函数 / 方法里');
         return null;
@@ -646,7 +659,8 @@
       }
     });
 
-    var order = { struct: 0, impl: 1, fn: 2, main: 3 };
+    // 原样顶层代码（use / mod / const 等）排在最前，避免属性顺序问题
+    var order = { raw: -1, struct: 0, impl: 1, fn: 2, main: 3 };
     items.sort(function (a, b) { return order[a.kind] - order[b.kind]; });
 
     var head = [

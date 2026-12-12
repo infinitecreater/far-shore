@@ -176,6 +176,7 @@ main { flex: 1 1 auto; display: flex; min-height: 0; }
   font-size: 12px; overflow: hidden; text-overflow: ellipsis;
 }
 .proj-item.active { background: #1e332c; border-color: var(--mint); color: var(--mint); }
+.proj-item.bound { box-shadow: inset 3px 0 0 var(--mint); padding-left: 8px; }
 .proj-empty { color: var(--muted); font-size: 12px; line-height: 1.8; padding: 8px 4px; }
 #proj-editor {
   flex: 1 1 auto; min-width: 0; resize: none; border: none; outline: none;

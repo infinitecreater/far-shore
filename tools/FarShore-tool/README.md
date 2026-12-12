@@ -56,9 +56,9 @@ rustc --edition 2021 generated.rs -o generated
 | 载入示例 | 恢复内置的中文积木示例，并自动整理布局 |
 | 导入 / 导出工作区 | `.json` 存/取积木状态，可提交到仓库做版本管理 |
 | 清空 | 清空工作区 |
-| 打开 .rs | 多选 `.rs` / `Cargo.toml` / `Cargo.lock` 读进「项目文件」tab |
-| 打开项目 | 填本机绝对路径，由编译服务读入真实 Rust 项目（记住最近项目） |
-| 浏览文件夹 | 浏览器选目录，读入全部 `.rs` / `Cargo.toml`（会剥掉顶层文件夹名） |
+| 打开 .rs | 多选 `.rs` / `Cargo.toml` / `Cargo.lock` 读进「项目文件」tab，并联动左侧积木 |
+| 打开项目 | 填本机绝对路径，由编译服务读入真实 Rust 项目（记住最近项目），入口文件直接还原成左侧积木 |
+| 浏览文件夹 | 浏览器选目录，读入全部 `.rs` / `Cargo.toml` / `.blockly.json`（会剥掉顶层文件夹名） |
 | **编译项目** | 整个项目交给本机 `cargo`（有 Cargo.toml）或 `rustc` 多文件编译 |
 | **编译** | 把「Rust 源码」tab 里**当前的源码**（含你的手改）发给本机服务调 `rustc`（`Ctrl+Enter`） |
 | 同时运行 | 编译成功后运行程序，把 stdout / stderr 显示在「编译输出」 |
@@ -79,7 +79,7 @@ rustc --edition 2021 generated.rs -o generated
 - **手改期间动积木不会覆盖你写的代码**，要同步就点「恢复生成」；
 - 换工作区（载入示例 / 导入工作区 / 清空）时会问一次「保留还是放弃手改源码」；
 - 源码框里 `Tab` 插入 4 空格缩进，`Ctrl+Enter` 直接编译；
-- **单向**：不会把 Rust 反编译回积木；积木工作区和源码框各自独立保存。
+- 源码框本身与左侧积木工作区独立保存；**想让积木跟着文件走，去「项目文件」点开那个 `.rs`**。
 
 工具自身的代码也是纯文本：`blocks.js` 加积木、`index.html` 加工具箱项、
 `generators.js` 加生成分支，改完刷新页面即生效（见 §6 扩展点）。
@@ -130,7 +130,9 @@ rustc --edition 2021 generated.rs -o generated
 `rs_join` / `rs_join_text` / `rs_join_value` / `rs_field_get` / `rs_raw`。
 它们各有独立的连接类型，放错槽会在校验报告里明确报错。
 
-`rs_raw`（原样 Rust 表达式）是高级逃生口，工具箱里不露出；旧工作区迁移时会用到。
+`rs_raw`（原样 Rust 表达式）是高级逃生口；另有 `rs_item_raw`（原样 Rust 代码）/
+`rs_stmt_raw`（原样 Rust 语句）两兄弟，放在工具箱「原样 Rust」分类里，
+也是 `importer.js` 还原真实项目时保住复杂语法的兜底积木。
 
 ### 2.3 旧工作区自动迁移
 
@@ -166,8 +168,27 @@ rustc --edition 2021 generated.rs -o generated
 - 「编译项目」= 编「项目文件」tab 里的整个项目
 - 「加入生成源码」把积木产物作为 `generated.rs` 放进项目，两者就能合流
 
-> **单向红线**：已有的 `.rs` **不会**反编译成积木。积木 → 项目是单向的；
-> 项目文件区只负责查看 / 编辑 / 编译，跟左侧积木工作区互不影响。
+### 2.5 点开项目文件 → 左侧工作区直接显示积木
+
+这是「打开项目」最常用的一条路径，由 `importer.js` 完成 Rust → Blockly 的反向还原：
+
+- 在「项目文件」列表里点开任意 `.rs`，**左侧积木工作区立即换成这个文件对应的积木**；
+- 顶部「打开项目」/「浏览文件夹」/「打开 .rs」/「导入项目」完成后，会**自动把入口文件**送进左侧；
+- 项目里若有 `.blockly.json` / `rust-blocks-workspace.json`（导出过的工作区），优先用它还原，因为它最完整；
+- 认不出的语法一律装进「**原样 Rust 代码**」（顶层）/「**原样 Rust 语句**」/「原样 Rust 表达式」积木，
+  生成器会一字不改写回，**不会丢代码、不会改坏类型**；
+- 列表里当前联动的文件带 `●` 和一个绿色边条，底部状态也会显示 `左侧积木 ← xxx.rs`。
+
+项目面板里还有两个配合按钮：
+
+| 按钮 | 作用 |
+|---|---|
+| 生成积木 | 手动把当前重新还原一次（编辑完文件内容后想刷新左侧时用） |
+| 写回文件 | 把「Rust 源码」tab 的当前内容写回选中的 `.rs`（只改浏览器里的项目副本，不动磁盘） |
+
+> **保真优先**：导入器内置「往返闸门」——任何积木若生成回去和原句不完全一致，
+> 就自动退化成原样积木。已实测把 v5.7 demo 全部 6 个 `.rs` 还原成积木再生成，
+> `cargo build` 仍然通过。代价是复杂项目里会有较多「原样 Rust」积木，这是刻意取舍。
 
 ---
 
@@ -245,17 +266,19 @@ rustc --edition 2021 generated.rs -o generated
 FarShore-tool/
 ├── index.html          页面 + 工具箱 + 编译/项目按钮 + 五个 tab + 可编辑源码框 + 项目面板（扩展点 1b）
 ├── style.css           深色主题 + Blockly 亮色兜底覆盖 + 窄屏上下布局 + 源码框 / 项目面板
-├── blocks.js           42 种中文积木定义 + 名称自动补全字段（扩展点 1a）
+├── blocks.js           44 种中文积木定义 + 名称自动补全字段（扩展点 1a）
 ├── generators.js       纯 JSON -> 普通 Rust + 校验（扩展点 2 / 3）
-├── app.js              装配 / 手改源码状态机 / 编译交互 / 项目文件区 / 迁移与导入导出 / DEMO_STATE
+├── importer.js         普通 Rust -> Blockly 工作区 JSON（含往返保真闸门，扩展点 4）
+├── app.js              装配 / 手改源码状态机 / 编译交互 / 项目文件区与积木联动 / DEMO_STATE
 ├── serve.py            本机编译服务（/api/compile 单文件 + /api/compile-project + /api/open-project）
 ├── start.bat           Windows 一键启动（CRLF，端口占用 / 异常退出都有友好提示）
 ├── tests/
 │   ├── run.js               node tests/run.js（38 项，生成器）
 │   ├── test_compile.js      node tests/test_compile.js（8 项，单文件编译）
 │   ├── test_project.js      node tests/test_project.js（16 项，多文件 / Cargo 项目）
-│   ├── test_open_project.js node tests/test_open_project.js（14 项，按路径打开真实项目）
-│   └── test_rust_source.js  node tests/test_rust_source.js（11 项，手改源码状态机）
+│   ├── test_open_project.js node tests/test_open_project.js（16 项，按路径打开真实项目 / 工作区 JSON）
+│   ├── test_rust_source.js  node tests/test_rust_source.js（11 项，手改源码状态机）
+│   └── test_import.js       node tests/test_import.js（10 项，Rust → 积木保真 / 真实项目 cargo build）
 ├── vendor/             Blockly 9.3.3 离线包（Apache-2.0，原样分发）
 │   └── media/          本地图标 sprite（sprites.png / sprites.svg）
 └── README.md
@@ -267,8 +290,9 @@ FarShore-tool/
 node tests/run.js              # 38/38 通过
 node tests/test_compile.js     # 8/8 通过（单文件：健康检查 / 静态页 / 编译运行 / 编译失败 / CORS）
 node tests/test_project.js     # 16/16 通过（rustc 多文件 / Cargo 项目 / 入口 / 错误 / 路径穿越 / 上限）
-node tests/test_open_project.js# 14/14 通过（真实项目读取 / 忽略 target / 入口推荐 / 拒绝跨站）
+node tests/test_open_project.js# 16/16 通过（真实项目读取 / 工作区 JSON / 忽略 target / 入口推荐 / 拒绝跨站）
 node tests/test_rust_source.js # 11/11 通过（手改源码状态机 / 原样保留 / 恢复）
+node tests/test_import.js      # 10/10 通过（往返逐字一致 / 原样积木 / 括号配对 / v5.7 demo 全项目 cargo build）
 rustc --edition 2021 demo.rs   # rc=0，零警告，运行输出：机器人已移动 / 达标 / 模拟结果=4.5，列表长度=3
 无头 Edge 打开 index.html      # 启动无 fatal，六个中文分类可读，五个 tab，状态徽章「已连接」
 无头 Edge 自动点「编译」        # 单文件编译成功 + 运行成功，输出完整显示在「编译输出」tab

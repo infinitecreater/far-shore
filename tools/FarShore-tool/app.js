@@ -155,7 +155,7 @@
     '  · 改完后「编译」「复制」「下载 .rs」「加入生成源码」用的都是你改后的内容。',
     '  · 「从零写」清空成一个空 main；「恢复生成」放弃手改、回到积木生成结果。',
     '  · 手改源码会存 localStorage，刷新不丢；期间改积木不会覆盖你写的代码。',
-    '  · 左侧积木不会反向同步（不会把 Rust 反编译成积木），这是单向的。',
+    '  · 想让左侧积木跟着文件走：去「项目文件」点开那个 .rs，左侧会还原成积木。',
     '  · Tab 键在源码框里插入缩进，Ctrl+Enter 直接编译当前代码。',
     '',
     '【一键编译】',
@@ -171,16 +171,19 @@
     '',
     '【打开项目 / 编译整个项目】',
     '  · 「打开项目」填本机项目文件夹的绝对路径（例如桌面上的 far-shore-v57-demo），',
-    '    服务会读入全部 .rs / Cargo.toml / Cargo.lock，自动跳过 target/、.git/ 等产物，',
+    '    服务会读入全部 .rs / Cargo.toml / Cargo.lock / .blockly.json，自动跳过 target/、.git/ 等产物，',
     '    并记住最近打开的项目，下次点一下就能再打开。需要 start.bat 起的服务。',
     '  · 「浏览文件夹」是浏览器选目录的方式（不依赖服务），会自动剥掉顶层文件夹名，',
     '    保证 Cargo.toml 落在项目根、能直接 cargo build。',
     '  · 「打开 .rs」可多选源码文件；三种方式都会进「项目文件」tab。',
     '  · 「项目文件」tab 能逐个查看、直接改内容，还能新建 / 删除 / 保存 / 导入导出。',
+    '  · 点开列表里的 .rs（或 .blockly.json 工作区文件），左侧工作区立即显示对应积木；',
+    '    认不出的 Rust 语法用「原样 Rust 代码 / 原样 Rust 语句」积木保留，一字不改地写回。',
+    '  · 「生成积木」手动刷新左侧；「写回文件」把当前 Rust 源码写回当前项目文件（只改浏览器副本）。',
     '  · 「编译项目」把整个项目交给本机服务：有 Cargo.toml 就 cargo build，',
     '    没有就按「入口」用 rustc 编译（同目录其它 .rs 通过 mod 自动带上）。',
     '  · 「加入生成源码」把积木生成的 Rust 作为 generated.rs 放进项目再编。',
-    '  · 注意：已有的 .rs 不会反编译成积木，积木 → 项目是单向的。',
+    '  · 项目里的 .rs 可以还原成积木，但复杂语法会保留为「原样 Rust」积木，不会丢代码。',
     '  · 顶栏「编译」只编积木生成的单文件；「编译项目」才编整个项目。',
     '    项目文件也有本地缓存，刷新页面不会丢；清浏览器缓存前记得导出项目 .json。',
     '',
@@ -229,7 +232,7 @@
 
   var TABS = [
     { id: 'rust', label: 'Rust 源码', sub: '可直接编辑 · 编译/复制/下载都用改后的代码', dl: 'generated.rs' },
-    { id: 'project', label: '项目文件', sub: '打开 / 编辑 .rs 与 Cargo.toml · 编译整个项目', dl: null },
+    { id: 'project', label: '项目文件', sub: '点开 .rs 即在左侧显示积木 · 编译整个项目', dl: null },
     { id: 'output', label: '编译输出', sub: '点「编译」或「编译项目」看结果', dl: null },
     { id: 'report', label: '校验报告', sub: '积木层面的静态检查', dl: null },
     { id: 'help', label: '使用说明', sub: '怎么用 / 怎么扩展', dl: null }
@@ -274,11 +277,14 @@
     } catch (e) { rustOverride = null; }
   }
 
-  /* ── 项目文件区：与积木工作区独立，积木 → 项目是单向的 ───────────
-     已有的 .rs 只做查看/编辑/编译，不会（也无法）反编译成积木。        */
+  /* ── 项目文件区：点开文件 → 左侧工作区显示对应积木 ──────────────
+     .rs 用 FSImport 尽力还原成中文积木，认不出的语法装进「原样 Rust」积木；
+     .blockly.json / 导出的工作区 JSON 直接载入。项目 → 积木由此打通。   */
   var projectFiles = [];      // [{ path, content }]，path 为项目内相对路径
   var projectCurrent = -1;    // 当前在编辑器里打开的下标
   var projectEntry = '';      // rustc 模式的入口文件
+  var projectBound = -1;      // 当前与左侧工作区联动的文件下标
+  var lastBindNote = '';      // 最近一次还原的说明，用于状态栏
   var PROJECT_STORE = 'far-shore-project-v1';
   var RECENT_STORE = 'far-shore-recent-projects-v1';  // 「打开项目」最近打开的本机路径
 
@@ -628,9 +634,11 @@
         active = 'project';
         closeOpenProjectDialog();
         render(); updateTabs();
+        syncBlocksFromProject();
         setStatus('已打开项目「' + j.name + '」：' + projectFiles.length + ' 个文件'
           + (j.skipped ? ' · 跳过 ' + j.skipped + ' 个' : '')
           + (j.hasCargo ? ' · Cargo 项目' : ' · rustc 多文件')
+          + (lastBindNote ? ' | 左侧积木 ← ' + lastBindNote : '')
           + ' → 可点「编译项目」', false);
       })
       .catch(function (e) {
@@ -680,6 +688,66 @@
       }
     } catch (e) { /* 损坏缓存忽略 */ }
   }
+  /* ── 项目文件 → 左侧积木工作区 ──────────────────────────────── */
+  /** 只认工具自己导出的工作区文件名，避免把 package.json 之类混进项目。 */
+  function isWorkspaceFileName(name) {
+    return /\.blockly\.json$/i.test(name) || /rust-blocks-workspace\.json$/i.test(name);
+  }
+  function isBlocksFile(f) {
+    return !!f && (/\.rs$/i.test(f.path) ||
+      (/\.json$/i.test(f.path) && FSImport.isWorkspaceJson(f.content)));
+  }
+  function pickBlocksIndex(entry) {
+    var i, ws = -1;
+    // 项目里存了导出的工作区 JSON 时，它才是最完整的积木版本
+    for (i = 0; i < projectFiles.length; i++) {
+      if (/\.json$/i.test(projectFiles[i].path) && FSImport.isWorkspaceJson(projectFiles[i].content)) {
+        ws = i; break;
+      }
+    }
+    if (ws >= 0) return ws;
+    if (entry) {
+      for (i = 0; i < projectFiles.length; i++) {
+        if (projectFiles[i].path === entry) return i;
+      }
+    }
+    for (i = 0; i < projectFiles.length; i++) {
+      if (/(^|\/)(main|generated)\.rs$/.test(projectFiles[i].path)) return i;
+    }
+    for (i = 0; i < projectFiles.length; i++) {
+      if (/\.rs$/i.test(projectFiles[i].path)) return i;
+    }
+    return -1;
+  }
+  function loadBlocksFromProject(i) {
+    var f = projectFiles[i];
+    if (!f) return false;
+    var state = null, note = '';
+    if (/\.json$/i.test(f.path) && FSImport.isWorkspaceJson(f.content)) {
+      try {
+        state = migrateState(JSON.parse(f.content));
+        note = '工作区 JSON 已直接载入左侧';
+      } catch (e) { setStatus('工作区文件读取失败：' + e.message, true); return false; }
+    } else if (/\.rs$/i.test(f.path)) {
+      var r = FSImport.rustToState(f.content);
+      state = r.state;
+      note = '已还原 ' + r.stats.items + ' 个顶层项 / ' + r.stats.statements + ' 条语句' +
+        (r.stats.raws ? '，其中 ' + r.stats.raws + ' 处用「原样 Rust」积木保留' : '');
+    } else return false;
+    projectBound = i;
+    lastBindNote = f.path + '：' + note;
+    load(state, true);
+    setStatus('左侧工作区 ← ' + lastBindNote, false);
+    return true;
+  }
+  /** 打开项目 / 浏览文件夹 / 导入项目后，把最合适的文件送进左侧工作区。 */
+  function syncBlocksFromProject() {
+    var i = pickBlocksIndex(projectEntry);
+    if (i < 0) return false;
+    projectCurrent = i;
+    return loadBlocksFromProject(i);
+  }
+
   function renderProject() {
     var list = $('proj-list'), ed = $('proj-editor'), sel = $('proj-entry');
     if (!list || !ed || !sel) return;
@@ -694,8 +762,9 @@
     }
     projectFiles.forEach(function (f, i) {
       var btn = document.createElement('button');
-      btn.className = 'proj-item' + (i === projectCurrent ? ' active' : '');
-      btn.textContent = f.path + '  (' + f.content.length + ')';
+      btn.className = 'proj-item' + (i === projectCurrent ? ' active' : '') +
+        (i === projectBound ? ' bound' : '');
+      btn.textContent = (i === projectBound ? '● ' : '') + f.path + '  (' + f.content.length + ')';
       btn.title = f.path;
       btn.onclick = function () { selectProject(i); };
       list.appendChild(btn);
@@ -720,11 +789,17 @@
     $('proj-meta').textContent = projectFiles.length
       ? projectFiles.length + ' 个文件 · ' + (hasCargo() ? 'Cargo 项目' : 'rustc 多文件')
       : '';
-    $('proj-mode').textContent = projectModeText();
+    $('proj-mode').textContent = projectModeText() +
+      (projectBound >= 0 && projectFiles[projectBound]
+        ? ' · 左侧积木 ← ' + projectFiles[projectBound].path : '');
   }
   function selectProject(i) {
     projectCurrent = i;
-    renderProject();
+    // 点开查看项目文件 → 左侧工作区直接显示对应的 blockly 代码
+    if (isBlocksFile(projectFiles[i])) {
+      if (loadBlocksFromProject(i)) return;
+    }
+    renderProject(); render();
   }
   function addProjectFile(path, content) {
     path = String(path || '').replace(/\\/g, '/').replace(/^\/+/, '');
@@ -739,8 +814,10 @@
   }
   function readProjectFiles(fileList) {
     var files = Array.prototype.slice.call(fileList || []);
-    var wanted = files.filter(function (f) { return /\.(rs|toml|lock)$/i.test(f.name); });
-    if (!wanted.length) { setStatus('没找到 .rs / Cargo.toml 文件', true); return; }
+    var wanted = files.filter(function (f) {
+      return /\.(rs|toml|lock)$/i.test(f.name) || isWorkspaceFileName(f.name);
+    });
+    if (!wanted.length) { setStatus('没找到 .rs / Cargo.toml / 工作区 .json 文件', true); return; }
     var pending = wanted.length, loaded = 0;
     wanted.forEach(function (f) {
       var reader = new FileReader();
@@ -758,7 +835,11 @@
         if (--pending === 0) {
           active = 'project';
           renderProject(); render(); updateTabs();
-          setStatus('已载入 ' + loaded + ' 个项目文件 → 「项目文件」tab', false);
+          syncBlocksFromProject();
+          renderProject();
+          setStatus('已载入 ' + loaded + ' 个项目文件'
+            + (lastBindNote ? ' · 左侧积木 ← ' + lastBindNote : '')
+            + ' → 可点「编译项目」', false);
         }
       };
       reader.onerror = function () {
@@ -782,8 +863,9 @@
       out.push((i === projectCurrent ? '* ' : '  ') + f.path + '  (' + f.content.length + ' 字符)');
     });
     out.push('');
-    out.push('注意：已打开的 .rs 不会反编译成积木。');
-    out.push('积木 → 项目是单向的：用「加入生成源码」把 generated.rs 放进来。');
+    out.push('点开任意 .rs / 工作区 .json，左侧工作区会立即还原成积木；');
+    out.push('认不出的语法装进「原样 Rust」积木，代码不会丢。');
+    out.push('「写回文件」把当前 Rust 源码写回选中的项目文件（只改浏览器里的副本）。');
     out.push('点「编译项目」把整个项目交给本机 rustc / cargo。');
     return out.join('\n');
   }
@@ -985,6 +1067,27 @@
       addProjectFile(name, '// ' + name + '\n');
       renderProject(); render();
     };
+    $('btn-proj-to-blocks').onclick = function () {
+      if (projectCurrent < 0) { setStatus('先在左边文件列表点开一个 .rs 文件', true); return; }
+      if (!isBlocksFile(projectFiles[projectCurrent])) {
+        setStatus('当前文件不是 .rs 或工作区 .json', true); return;
+      }
+      loadBlocksFromProject(projectCurrent);
+      renderProject();
+    };
+    $('btn-proj-from-blocks').onclick = function () {
+      if (projectCurrent < 0) { setStatus('先在左边文件列表点开一个 .rs 文件', true); return; }
+      var f = projectFiles[projectCurrent];
+      if (!/\.rs$/i.test(f.path)) { setStatus('只有 .rs 文件能写回源码', true); return; }
+      var src = rustSource();
+      if (f.path !== 'generated.rs' &&
+          !confirm('把当前 Rust 源码写回「' + f.path + '」？\n'
+            + '只改浏览器里的项目副本，不动磁盘上的原文件。')) return;
+      f.content = src;
+      saveProjectStore(); renderProject();
+      setStatus('已写回 ' + f.path + (rustIsEdited() ? '（含你的手动修改）' : '') +
+        ' · 需要落盘可点「保存当前」', false);
+    };
     $('btn-proj-add-generated').onclick = function () {
       if (!last) return;
       addProjectFile('generated.rs', rustSource());
@@ -1006,11 +1109,13 @@
       projectCurrent = projectFiles.length
         ? Math.min(projectCurrent, projectFiles.length - 1) : -1;
       if (projectEntry === p) projectEntry = '';
+      if (projectBound >= projectFiles.length) projectBound = -1;
       saveProjectStore(); renderProject(); render();
     };
     $('btn-proj-clear').onclick = function () {
       if (!confirm('清空项目文件列表？（不会删除磁盘文件）')) return;
       projectFiles = []; projectCurrent = -1; projectEntry = '';
+      projectBound = -1; lastBindNote = '';
       saveProjectStore(); renderProject(); render();
     };
     $('btn-proj-export').onclick = function () {
@@ -1034,7 +1139,9 @@
           projectEntry = typeof o.entry === 'string' ? o.entry : '';
           projectCurrent = projectFiles.length ? 0 : -1;
           saveProjectStore(); renderProject(); render();
-          setStatus('已导入项目：' + f.name, false);
+          syncBlocksFromProject(); renderProject();
+          setStatus('已导入项目：' + f.name
+            + (lastBindNote ? ' · 左侧积木 ← ' + lastBindNote : ''), false);
         } catch (e) { setStatus('导入项目失败：' + e.message, true); }
       };
       reader.readAsText(f, 'utf-8');

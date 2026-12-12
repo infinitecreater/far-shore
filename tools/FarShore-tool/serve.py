@@ -45,6 +45,9 @@ SKIP_DIRS = {
     '.git', '.svn', '.hg', '.idea', '.vscode', '.workbuddy', '__pycache__'
 }
 SOURCE_EXT = ('.rs', '.toml', '.lock')
+# 工具导出的 Blockly 工作区文件：打开项目时一并读入，用来还原左侧积木
+WORKSPACE_SUFFIX = '.blockly.json'
+WORKSPACE_NAMES = ('rust-blocks-workspace.json',)
 COMPILE_TIMEOUT = 40         # rustc 单文件编译超时（秒）
 PROJECT_TIMEOUT = 120        # cargo / 项目 rustc 超时（秒）
 RUN_TIMEOUT = 6              # 生成程序的运行超时（秒）
@@ -317,7 +320,9 @@ class Handler(BaseHTTPRequestHandler):
                     if walked > MAX_WALK_ENTRIES:
                         return fail('目录条目超过 ' + str(MAX_WALK_ENTRIES) +
                                     ' 个，请选更小的项目目录')
-                    if not fn.lower().endswith(SOURCE_EXT):
+                    low = fn.lower()
+                    is_ws = (low.endswith(WORKSPACE_SUFFIX) or low in WORKSPACE_NAMES)
+                    if not (low.endswith(SOURCE_EXT) or is_ws):
                         continue
                     full = Path(base) / fn
                     rel = (relbase / fn).as_posix()
@@ -329,12 +334,24 @@ class Handler(BaseHTTPRequestHandler):
                     except (OSError, UnicodeDecodeError):
                         skipped += 1
                         continue
+                    if is_ws:
+                        # 只收真正的工作区 JSON，别把随便一个 .json 塞进项目
+                        try:
+                            obj = json.loads(content)
+                            if not (isinstance(obj, dict) and
+                                    isinstance(obj.get('blocks'), dict) and
+                                    isinstance(obj['blocks'].get('blocks'), list)):
+                                skipped += 1
+                                continue
+                        except ValueError:
+                            skipped += 1
+                            continue
                     found.append((rel, content))
         except OSError as e:
             return fail('读取项目目录失败：' + str(e))
 
         if not found:
-            return fail('这个文件夹里没有 .rs / Cargo.toml / Cargo.lock，看起来不是 Rust 项目')
+            return fail('这个文件夹里没有 .rs / Cargo.toml / Cargo.lock / .blockly.json，看起来不是 Rust 项目')
         found.sort(key=lambda x: (x[0].count('/'), x[0]))
         if len(found) > MAX_PROJECT_FILES:
             return fail('项目有 ' + str(len(found)) + ' 个源码文件，超过 ' +
@@ -466,7 +483,9 @@ class Handler(BaseHTTPRequestHandler):
             if size > MAX_FILE_BYTES:
                 return fail('单个文件超过 ' + str(MAX_FILE_BYTES) + ' 字节：' + p)
             total += size
-            clean.append((p, content))
+            # 工作区 JSON 是给编辑器用的，不写进编译临时目录
+            if not p.lower().endswith('.json'):
+                clean.append((p, content))
         if len(clean) > MAX_PROJECT_FILES:
             return fail('项目文件超过 ' + str(MAX_PROJECT_FILES) + ' 个')
         if total > MAX_PROJECT_BYTES:
