@@ -130,9 +130,11 @@ rustc --edition 2021 generated.rs -o generated
 `rs_join` / `rs_join_text` / `rs_join_value` / `rs_field_get` / `rs_raw`。
 它们各有独立的连接类型，放错槽会在校验报告里明确报错。
 
-`rs_raw`（原样 Rust 表达式）是高级逃生口；另有 `rs_item_raw`（原样 Rust 代码）/
-`rs_stmt_raw`（原样 Rust 语句）两兄弟，放在工具箱「原样 Rust」分类里，
-也是 `importer.js` 还原真实项目时保住复杂语法的兜底积木。
+复杂语法（位运算、方法链、宏、match、闭包等）统一用 `rs_code_value` /
+`rs_code_stmt` / `rs_code_item` 三种**带中文语义标签的代码积木**承载，
+放在工具箱「代码（复杂语法）」分类里；标签可改、代码可直接编辑，生成时原样写回。
+`rs_raw` / `rs_stmt_raw` / `rs_item_raw` 只用于兼容旧工作区，工具箱里已不再露出，
+导入器也**不再产出**这三种积木。
 
 ### 2.3 旧工作区自动迁移
 
@@ -181,8 +183,8 @@ rustc --edition 2021 generated.rs -o generated
   `trait`、`enum`、`impl Trait for X`、单元结构体同样有专门积木；实测 `main.rs` 与 `systems.rs` **零个原样顶层块**；
 - 源码里出现、但下拉没预置的类型（如 `PathBuf`、`&Path`、`Result<(), String>`）会**自动补进类型下拉**，
   派生属性同理，不用手写英文；
-- 只有工具箱暂时没有对应概念的语法（`trait` / `enum` / `impl Trait for X` 等）才装进「**原样 Rust 代码**」
-  （顶层）/「**原样 Rust 语句**」/「原样 Rust 表达式」积木，生成器会一字不改写回；
+- 工作区里**不会出现任何「原样 Rust」积木**：暂时没有专属积木的复杂语法，一律用带中文语义标签的
+  「表达式 · 位运算」「语句 · 分支匹配」「顶层代码 · 结构体字面量」等代码积木承载，代码可直接编辑；
 - 列表里当前联动的文件带 `●` 和一个绿色边条，底部状态也会显示 `左侧积木 ← xxx.rs`。
 
 项目面板里还有两个配合按钮：
@@ -196,7 +198,7 @@ rustc --edition 2021 generated.rs -o generated
 > 就自动退化成原样积木。已实测把 v5.7 demo 全部 6 个 `.rs` 还原成积木再生成，
 > `cargo build` 零错误零警告，`main.rs` 与 `systems.rs` 从文件头到函数全部是可编辑的中文积木。
 > 自动打开项目时一定重新解析 `.rs`：项目里即使有以前导出的旧工作区 JSON，也不会再盖掉新的积木结果。
-> 全项目只剩 3 个原样块（字段间带注释的结构体、带泛型 where 约束的 impl），刻意保留以免改坏源码。
+> 全项目零个「原样 Rust」积木；极少数复杂语法以带中文语义标签的代码积木承载，代码可直接编辑。
 
 ---
 
@@ -286,7 +288,7 @@ FarShore-tool/
 │   ├── test_project.js      node tests/test_project.js（16 项，多文件 / Cargo 项目）
 │   ├── test_open_project.js node tests/test_open_project.js（16 项，按路径打开真实项目 / 工作区 JSON）
 │   ├── test_rust_source.js  node tests/test_rust_source.js（11 项，手改源码状态机）
-│   └── test_import.js       node tests/test_import.js（15 项，Rust → 积木保真 / 中文积木化 / 文件头与 trait / 旧工作区优先级 / cargo build）
+│   └── test_import.js       node tests/test_import.js（16 项，零原样积木 / 中文积木化 / trait、impl、文件头 / 旧工作区优先级 / cargo build）
 ├── vendor/             Blockly 9.3.3 离线包（Apache-2.0，原样分发）
 │   └── media/          本地图标 sprite（sprites.png / sprites.svg）
 └── README.md
@@ -300,7 +302,7 @@ node tests/test_compile.js     # 8/8 通过（单文件：健康检查 / 静态�
 node tests/test_project.js     # 16/16 通过（rustc 多文件 / Cargo 项目 / 入口 / 错误 / 路径穿越 / 上限）
 node tests/test_open_project.js# 16/16 通过（真实项目读取 / 工作区 JSON / 忽略 target / 入口推荐 / 拒绝跨站）
 node tests/test_rust_source.js # 11/11 通过（手改源码状态机 / 原样保留 / 恢复）
-node tests/test_import.js      # 15/15 通过（往返逐字一致 / 中文积木化 / trait、impl、旧工作区优先级 / cargo build）
+node tests/test_import.js      # 16/16 通过（零原样积木 / 中文积木化 / trait、impl、旧工作区优先级 / cargo build）
 rustc --edition 2021 demo.rs   # rc=0，零警告，运行输出：机器人已移动 / 达标 / 模拟结果=4.5，列表长度=3
 无头 Edge 打开 index.html      # 启动无 fatal，六个中文分类可读，五个 tab，状态徽章「已连接」
 无头 Edge 自动点「编译」        # 单文件编译成功 + 运行成功，输出完整显示在「编译输出」tab

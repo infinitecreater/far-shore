@@ -6,7 +6,7 @@
  * 设计口径：
  *   · 这是 generators.js 的逆向尽力解析，覆盖生成器能产出的普通 Rust 子集，
  *     也顺手认最常见的手写 Rust（use / mod / const / match / 宏等认不出的不猜）。
- *   · 认不出的顶层项 / 语句原样装进「原样 Rust」积木（rs_item_raw / rs_stmt_raw），
+ *   · 认不出的顶层项 / 语句原样装进带中文标签的代码积木（rs_item_raw / rs_stmt_raw），
  *     生成器会把它们原封不动写回去 —— 不静默丢代码，编译结果不变。
  *   · 纯 JS，不碰 Blockly 对象，可在 Node 里单测：node tests/test_import.js
  *
@@ -220,7 +220,7 @@
 
   /* ── 往返保真闸门 ─────────────────────────────────────────────
      导入真实项目时，任何「积木 → Rust」不能逐字还原的地方，一律退化成
-     「原样 Rust」积木。保真优先：宁可积木少一点，也不把用户代码改坏。   */
+     带中文标签的代码积木。保真优先：宁可积木少一点，也不把用户代码改坏。   */
   /** 下拉字段只接受固定选项；Blockly 载入状态时会把选项外的值悄悄改成默认值。
      导入真实项目时遇到这类值必须走原样积木，否则类型会被改坏。 */
   function blocksAPI() {
@@ -288,7 +288,7 @@
   }
 
   /** 顶层项前面的文档注释 /// 与属性 #[...] 单独拆出来，
-      变成小块的「原样 Rust」积木，函数本体则拆成真正的中文积木。 */
+      变成小块的带中文标签的代码积木，函数本体则拆成真正的中文积木。 */
   function splitHeader(seg) {
     var lines = String(seg || '').split('\n'), head = [], i = 0;
     while (i < lines.length && /^\s*(#\[[^\]]*\]|\/\/|\/\*)/.test(lines[i])) {
@@ -308,6 +308,23 @@
     }
     return g || null;
   }
+  /** 给「代码积木」起一个中文语义标签，用户一眼能看出里面是什么语法。 */
+  function labelOf(code, kind) {
+    var s = String(code || '').trim();
+    var dflt = kind === 'stmt' ? '语句' : (kind === 'item' ? '顶层代码' : '表达式');
+    if (/^match\b/.test(s)) return '分支匹配';
+    if (/^for\s*\(/.test(s)) return '循环·解构';
+    if (/^[A-Za-z_][A-Za-z0-9_:]*!\(/.test(s)) return '宏调用';
+    if (/\^|<<|>>/.test(s)) return '位运算';
+    if (/^\|/.test(s)) return '闭包';
+    if (/^[A-Za-z_][A-Za-z0-9_]*\s*\{/.test(s)) return '结构体字面量';
+    if (/\?\s*;?$/.test(s)) return '错误传播';
+    if (/^[A-Za-z_][A-Za-z0-9_:]*::/.test(s)) return '路径调用';
+    if (/^&/.test(s)) return '引用';
+    if (/^\d/.test(s)) return '数值';
+    if (/^\([\s\S]*\)$/.test(s) && s.indexOf(',') >= 0) return '元组';
+    return dflt;
+  }
   function norm(s) { return String(s || '').replace(/\s+/g, ''); }
   function renderLines(x) {
     return Array.isArray(x) ? x.map(function (l) {
@@ -322,7 +339,7 @@
       } catch (e) { /* 生成器报错也退回 */ }
     }
     ctx.raws++;
-    return nb('rs_raw', { CODE: original });
+    return nb('rs_code_value', { CODE: original, LABEL: labelOf(original, 'expr') });
   }
   /** 顶层项闸门：一组积木生成回去若和原文不一致，整块退回原样，绝不改坏源码。 */
   function itemGuard(nodes, original, ctx) {
@@ -415,13 +432,13 @@
   }
   function expr0(s, ctx) {
     s = stripParens(s);
-    if (!s) return nb('rs_raw', { CODE: '0.0f64' });
+    if (!s) return nb('rs_code_value', { CODE: '0.0f64', LABEL: '数值' });
     var m = mask(s);
 
     // 二元运算：从最低优先级往下找
     for (var p = 0; p < PRIOS.length; p++) {
       var grp = PRIOS[p];
-      // 泛型 / turbofish 里的 < > 不是比较符：整块交给「原样 Rust 表达式」兜底
+      // 泛型 / turbofish 里的 < > 不是比较符：整块交给「代码表达式」兜底
       if (grp.kind === 'compare' && /::<\s*[A-Za-z_]|\b(?:Vec|Option|Result|BTreeMap|BTreeSet|HashMap|Box)<[A-Za-z_]/.test(s)) continue;
       var hit = findOp(s, grp.ops, m);
       if (!hit) continue;
@@ -513,9 +530,9 @@
     // 变量名
     if (ident(s)) return nb('rs_var', { NAME: s });
 
-    // 兜底：原样 Rust 表达式积木，生成器会原封写回
+    // 兜底：代码表达式积木，生成器会原封写回
     ctx.raws++;
-    return nb('rs_raw', { CODE: s });
+    return nb('rs_code_value', { CODE: s, LABEL: labelOf(s, 'expr') });
   }
 
   function findAs(s, m) {
@@ -599,7 +616,7 @@
        既保住原样代码，又不会让生成器在后面再补一个默认返回值把类型弄坏。 */
     if (isTail && ret && ret !== 'none') {
       ctx.raws++;
-      return nb('rs_return', { MODE: 'val' }, { VALUE: V(nb('rs_raw', { CODE: bare })) });
+      return nb('rs_return', { MODE: 'val' }, { VALUE: V(nb('rs_code_value', { CODE: bare, LABEL: labelOf(bare, 'expr') })) });
     }
 
     /* 再认「普通语句」，最后认块语句。
@@ -706,7 +723,7 @@
   }
   function rawStmt(ctx, s) {
     ctx.raws++;
-    return nb('rs_stmt_raw', { CODE: s });
+    return nb('rs_code_stmt', { CODE: s, LABEL: labelOf(s, 'stmt') });
   }
 
   /* ── 顶层项 ─────────────────────────────────────────────────── */
@@ -868,7 +885,8 @@
   }
   function rawItem(ctx, s) {
     ctx.raws++;
-    return nb('rs_item_raw', { CODE: s.trim() });
+    var t = s.trim();
+    return nb('rs_code_item', { CODE: t, LABEL: labelOf(t, 'item') });
   }
 
   /* ── 入口 ───────────────────────────────────────────────────── */
@@ -903,7 +921,7 @@
     tops.forEach(function (b, i) { b.x = 30; b.y = 30 + i * 220; });
     var state = { blocks: { languageVersion: 0, blocks: tops }, variables: [] };
     if (ctx.raws) {
-      ctx.warnings.push('有 ' + ctx.raws + ' 处 Rust 语法没认出，已用「原样 Rust」积木保留，代码不会丢。');
+      ctx.warnings.push('有 ' + ctx.raws + ' 处 Rust 语法没认出，已用带中文标签的代码积木保留，代码不会丢。');
     }
     if (!tops.length) ctx.warnings.push('文件里没有可识别的 Rust 内容。');
     return { state: state, stats: { items: ctx.items, statements: ctx.statements, raws: ctx.raws },

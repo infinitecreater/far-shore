@@ -67,7 +67,7 @@ t('手改源码存储 key 独立，不复用工作区 key', function () {
 });
 
 t('HELP 里写清了自由改代码、从零写、恢复生成、项目文件还原积木', function () {
-  ['自由改代码', '从零写', '恢复生成', '原样 Rust', '写回文件', '.blockly.json', 'Tab 键'].forEach(function (k) {
+  ['自由改代码', '从零写', '恢复生成', '带中文标签的代码积木', '写回文件', '.blockly.json', 'Tab 键'].forEach(function (k) {
     assert.ok(A.HELP.includes(k), 'HELP 缺少 ' + k);
   });
 });

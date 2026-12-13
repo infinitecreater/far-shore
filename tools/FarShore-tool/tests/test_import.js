@@ -66,14 +66,53 @@ t('导入后的积木类型都是已注册的类型', function () {
   imp.state.blocks.blocks.forEach(walk);
 });
 
-t('积木定义里有「原样 Rust 代码 / 原样 Rust 语句」两种兜底积木', function () {
+t('工具箱里是带中文标签的代码积木，不再有「原样 Rust」积木', function () {
   const types = BLOCKS.DEFS.map(function (d) { return d.type; });
-  assert.ok(types.includes('rs_item_raw'), '缺少 rs_item_raw');
-  assert.ok(types.includes('rs_stmt_raw'), '缺少 rs_stmt_raw');
+  ['rs_code_value', 'rs_code_stmt', 'rs_code_item'].forEach(function (x) {
+    assert.ok(types.includes(x), '缺少 ' + x);
+  });
   const html = fs.readFileSync(path.resolve(__dirname, '..', 'index.html'), 'utf8');
-  assert.ok(/<block type="rs_item_raw">/.test(html), '工具箱没放 rs_item_raw');
-  assert.ok(/<block type="rs_stmt_raw">/.test(html), '工具箱没放 rs_stmt_raw');
+  ['rs_code_value', 'rs_code_stmt', 'rs_code_item'].forEach(function (x) {
+    assert.ok(html.indexOf('<block type="' + x + '">') >= 0, '工具箱没放 ' + x);
+  });
+  assert.ok(!/<block type="rs_item_raw">/.test(html), '工具箱还留着「原样顶层 Rust 代码」');
+  assert.ok(!/<block type="rs_stmt_raw">/.test(html), '工具箱还留着「原样 Rust 语句」');
   assert.ok(html.indexOf('importer.js') >= 0, 'index.html 没加载 importer.js');
+});
+
+t('导入真实项目后不产出任何「原样 Rust」积木，只有带中文标签的代码积木', function () {
+  const dir = path.resolve(__dirname, '..', '..', 'far-shore-v57-demo', 'src');
+  if (!fs.existsSync(dir)) return;
+  const found = {};
+  fs.readdirSync(dir).filter(function (f) { return f.endsWith('.rs'); }).forEach(function (f) {
+    const tops = I.rustToState(fs.readFileSync(path.join(dir, f), 'utf8')).state.blocks.blocks;
+    function walk(n) {
+      if (!n) return;
+      found[n.type] = (found[n.type] || 0) + 1;
+      Object.keys(n.inputs || {}).forEach(function (k) {
+        walk(n.inputs[k].block || n.inputs[k].shadow);
+      });
+      walk(n.next && n.next.block);
+    }
+    tops.forEach(walk);
+  });
+  ['rs_raw', 'rs_stmt_raw', 'rs_item_raw'].forEach(function (bad) {
+    assert.ok(!found[bad], '还有 ' + bad + '：' + found[bad]);
+  });
+  assert.ok(found.rs_code_value > 0 && found.rs_code_stmt > 0 && found.rs_code_item > 0,
+    '代码积木没生成：' + JSON.stringify(found));
+  const imp = I.rustToState(fs.readFileSync(path.join(dir, 'main.rs'), 'utf8'));
+  const labels = [];
+  imp.state.blocks.blocks.forEach(function (b) {
+    (function w(n) {
+      if (!n) return;
+      if (/^rs_code_/.test(n.type)) labels.push((n.fields || {}).LABEL);
+      Object.keys(n.inputs || {}).forEach(function (k) { w(n.inputs[k].block || n.inputs[k].shadow); });
+      w(n.next && n.next.block);
+    })(b);
+  });
+  assert.ok(labels.every(function (l) { return !!l && !/原样/.test(l); }),
+    '代码积木缺少中文标签：' + JSON.stringify(labels.slice(0, 8)));
 });
 
 const HARD = [

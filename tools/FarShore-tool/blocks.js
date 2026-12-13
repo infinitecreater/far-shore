@@ -465,8 +465,32 @@
       tooltip: '高级积木，兼容旧工作区；日常请用「拼接文本」。'
     },
     {
+      type: 'rs_code_value',
+      message0: '表达式 · %1 %2',
+      args0: [{ type: 'field_input', name: 'LABEL', text: '代码' },
+              { type: 'field_input', name: 'CODE', text: '0' }],
+      output: 'rs_value', colour: 60,
+      tooltip: '复杂 Rust 表达式（如位运算、方法链、宏、match）。左边标签可改，右边代码可直接编辑，生成时原样写回。'
+    },
+    {
+      type: 'rs_code_stmt',
+      message0: '语句 · %1 %2',
+      args0: [{ type: 'field_input', name: 'LABEL', text: '代码' },
+              { type: 'field_input', name: 'CODE', text: '' }],
+      previousStatement: 'rs_stmt', nextStatement: 'rs_stmt', colour: 60,
+      tooltip: '复杂 Rust 语句。代码可直接编辑，生成时原样写回。'
+    },
+    {
+      type: 'rs_code_item',
+      message0: '顶层代码 · %1 %2',
+      args0: [{ type: 'field_input', name: 'LABEL', text: '代码' },
+              { type: 'field_input', name: 'CODE', text: '' }],
+      previousStatement: 'rs_top', nextStatement: 'rs_top', colour: 60,
+      tooltip: '暂时没有专属积木的顶层项。代码可直接编辑，生成时原样写回。'
+    },
+    {
       type: 'rs_raw',
-      message0: '原样 Rust 表达式（高级） %1',
+      message0: '原样 Rust 表达式（兼容旧工作区） %1',
       args0: [{ type: 'field_input', name: 'CODE', text: '0.0' }],
       output: 'rs_value', colour: 60,
       tooltip: '逃生口：积木拼不出来的表达式可以直接写。旧工作区迁移时也会用到。'

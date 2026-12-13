@@ -178,12 +178,12 @@
     '  · 「打开 .rs」可多选源码文件；三种方式都会进「项目文件」tab。',
     '  · 「项目文件」tab 能逐个查看、直接改内容，还能新建 / 删除 / 保存 / 导入导出。',
     '  · 点开列表里的 .rs（或 .blockly.json 工作区文件），左侧工作区立即显示对应积木；',
-    '    认不出的 Rust 语法用「原样 Rust 代码 / 原样 Rust 语句」积木保留，一字不改地写回。',
+    '    认不出的 Rust 语法用带中文标签的代码积木保留，一字不改地写回。',
     '  · 「生成积木」手动刷新左侧；「写回文件」把当前 Rust 源码写回当前项目文件（只改浏览器副本）。',
     '  · 「编译项目」把整个项目交给本机服务：有 Cargo.toml 就 cargo build，',
     '    没有就按「入口」用 rustc 编译（同目录其它 .rs 通过 mod 自动带上）。',
     '  · 「加入生成源码」把积木生成的 Rust 作为 generated.rs 放进项目再编。',
-    '  · 项目里的 .rs 可以还原成积木，但复杂语法会保留为「原样 Rust」积木，不会丢代码。',
+    '  · 项目里的 .rs 可以还原成积木，但复杂语法会保留为带中文标签的代码积木，不会丢代码。',
     '  · 顶栏「编译」只编积木生成的单文件；「编译项目」才编整个项目。',
     '    项目文件也有本地缓存，刷新页面不会丢；清浏览器缓存前记得导出项目 .json。',
     '',
@@ -278,7 +278,7 @@
   }
 
   /* ── 项目文件区：点开文件 → 左侧工作区显示对应积木 ──────────────
-     .rs 用 FSImport 尽力还原成中文积木，认不出的语法装进「原样 Rust」积木；
+     .rs 用 FSImport 尽力还原成中文积木，认不出的语法装进带中文标签的代码积木；
      .blockly.json / 导出的工作区 JSON 直接载入。项目 → 积木由此打通。   */
   var projectFiles = [];      // [{ path, content }]，path 为项目内相对路径
   var projectCurrent = -1;    // 当前在编辑器里打开的下标
@@ -731,7 +731,7 @@
       var r = FSImport.rustToState(f.content);
       state = r.state;
       note = '已还原 ' + r.stats.items + ' 个顶层项 / ' + r.stats.statements + ' 条语句' +
-        (r.stats.raws ? '，其中 ' + r.stats.raws + ' 处用「原样 Rust」积木保留' : '');
+        (r.stats.raws ? '，其中 ' + r.stats.raws + ' 处用带中文标签的代码积木保留' : '');
     } else return false;
     projectBound = i;
     lastBindNote = f.path + '：' + note;
@@ -863,7 +863,7 @@
     });
     out.push('');
     out.push('点开任意 .rs / 工作区 .json，左侧工作区会立即还原成积木；');
-    out.push('认不出的语法装进「原样 Rust」积木，代码不会丢。');
+    out.push('认不出的语法装进带中文标签的代码积木，代码不会丢。');
     out.push('「写回文件」把当前 Rust 源码写回选中的项目文件（只改浏览器里的副本）。');
     out.push('点「编译项目」把整个项目交给本机 rustc / cargo。');
     return out.join('\n');

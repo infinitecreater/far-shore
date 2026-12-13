@@ -19,7 +19,7 @@
   'use strict';
 
   var VALUE_RE = /^rs_(number|int|bool|text|var|arith|compare|logic|not|call_expr|vec|cast|format|len|struct_lit|raw|field_get|join)$/;
-  var ITEM_RE  = /^rs_(main|fn|struct|impl|item_raw|mod|use|doc|const|trait|type_alias|enum)$/;
+  var ITEM_RE  = /^rs_(main|fn|struct|impl|item_raw|code_item|mod|use|doc|const|trait|type_alias|enum)$/;
   var HELPER_RE = /^rs_(param|field_def|field_set|item|join_text|join_value)$/;
   var NUMERIC  = { f64: 1, i32: 1, u32: 1, usize: 1 };
 
@@ -192,10 +192,11 @@
       case 'rs_bool':   return { s: sv(f, 'BOOL', 'TRUE') === 'FALSE' ? 'false' : 'true', t: 'bool' };
       case 'rs_text':   return { s: 'String::from(' + rs(raw(f, 'TEXT', '')) + ')', t: 'String' };
 
+      case 'rs_code_value':
       case 'rs_raw': {
         var code = raw(f, 'CODE', '').trim();
         if (!code) {
-          ctx.warnings.push('「原样 Rust 表达式」为空，已按 0.0f64 处理');
+          ctx.warnings.push('「代码表达式」为空，已按 0.0f64 处理');
           return { s: '0.0f64', t: 'f64' };
         }
         return { s: code, t: '?' };
@@ -493,8 +494,9 @@
       case 'rs_comment':
         return [L(ind, '// ' + raw(f, 'TEXT', '').replace(/\r?\n/g, ' '))];
 
+      case 'rs_code_stmt':
       case 'rs_stmt_raw': {
-        // 「打开项目」时没认出的语句：原样写回，绝不静默丢代码
+        // 复杂语句：代码可直接编辑，生成时原样写回
         var sr = raw(f, 'CODE', '').replace(/\s+$/, '');
         return sr ? sr.split('\n').map(function (line) { return ind + line; }) : [];
       }
@@ -709,10 +711,11 @@
         return { kind: 'raw', name: '__const_' + cn,
                  lines: [L(ind, 'const ' + cn + ': ' + ct + ' = ' + cv + ';')] };
       }
+      case 'rs_code_item':
       case 'rs_item_raw': {
-        // 「打开项目」时没认出的顶层代码（use / mod / const / enum ...）：原样写回
+        // 复杂顶层代码：代码可直接编辑，生成时原样写回
         var ir = raw(f, 'CODE', '').replace(/\s+$/, '');
-        return ir ? { kind: 'raw', name: '__raw', lines: ir.split('\n') } : null;
+        return ir ? { kind: 'raw', name: '__code', lines: ir.split('\n') } : null;
       }
       default:
         ctx.errors.push('顶层积木 ' + node.type + ' 不能直接放在最外层，请放进主程序 / 函数 / 方法里');
