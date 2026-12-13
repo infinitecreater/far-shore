@@ -19,7 +19,7 @@
   'use strict';
 
   var VALUE_RE = /^rs_(number|int|bool|text|var|arith|compare|logic|not|call_expr|vec|cast|format|len|struct_lit|raw|field_get|join)$/;
-  var ITEM_RE  = /^rs_(main|fn|struct|impl|item_raw|mod|use|doc|const)$/;
+  var ITEM_RE  = /^rs_(main|fn|struct|impl|item_raw|mod|use|doc|const|trait|type_alias|enum)$/;
   var HELPER_RE = /^rs_(param|field_def|field_set|item|join_text|join_value)$/;
   var NUMERIC  = { f64: 1, i32: 1, u32: 1, usize: 1 };
 
@@ -132,7 +132,7 @@
       }
       var f = p.fields || {}, n = sv(f, 'NAME', ''), t = sv(f, 'TYPE', 'f64');
       if (!isIdent(n)) ctx.errors.push('字段名非法：' + rs(n));
-      out.push(n + ': ' + t);
+      out.push((truthy(f.PUB) ? 'pub ' : '') + n + ': ' + t);
     });
     return out;
   }
@@ -559,7 +559,7 @@
     return String(n).split('\n').map(function (l) {
       l = l.trim();
       if (!l) return L(ind, '');
-      return L(ind, /^(\/\/|#\[)/.test(l) ? l : '// ' + l);
+      return L(ind, /^(\/\/|\/\*|#\[)/.test(l) ? l : '// ' + l);
     });
   }
 
@@ -598,6 +598,11 @@
         var pub = truthy(f.PUB) ? 'pub ' : '';
         var derive = sv(f, 'DERIVE', 'Debug, Clone');
         var out = noteLines(f, ind);
+        // 单元结构体：struct Name; —— 没有字段槽时不要生成 { }
+        if (!fields.length && f.FIELDS === undefined) {
+          out.push(L(ind, pub + 'struct ' + sname + ';'));
+          return { kind: 'struct', name: sname, lines: out };
+        }
         if (derive) out.push(L(ind, '#[derive(' + derive + ')]'));
         out.push(L(ind, pub + 'struct ' + sname + ' {'));
         fields.forEach(function (fd, i) {
@@ -617,7 +622,9 @@
         nodes.forEach(function (m) {
           if (m.type !== 'rs_method') ctx.errors.push('「为 X 添加方法」里只能放「方法」积木，发现 ' + m.type);
         });
-        var lines = noteLines(f, ind).concat([L(ind, 'impl ' + iname + ' {')]);
+        var trait = sv(f, 'TRAIT', '').trim();
+        var implHead = 'impl ' + (trait ? trait + ' for ' : '') + iname + ' {';
+        var lines = noteLines(f, ind).concat([L(ind, implHead)]);
         var seenM = {};
         nodes.filter(function (m) { return m.type === 'rs_method'; }).forEach(function (m) {
           var mf = m.fields || {};
@@ -660,6 +667,40 @@
         if (!isIdent(mn)) ctx.errors.push('模块名非法：' + rs(mn));
         return { kind: 'raw', name: '__mod_' + mn,
                  lines: [L(ind, 'mod ' + mn + ';')] };
+      }
+      case 'rs_trait': {
+        var tn = sv(f, 'NAME', '');
+        if (!isIdent(tn)) ctx.errors.push('特征名非法：' + rs(tn));
+        var tpub = truthy(f.PUB) ? 'pub ' : '';
+        var body = raw(f, 'BODY', '');
+        var tls = noteLines(f, ind).concat([L(ind, tpub + 'trait ' + tn + ' {')]);
+        String(body).split('\n').forEach(function (l) {
+          if (l.trim()) tls.push(L(ind + '    ', l.trim()));
+        });
+        tls.push(L(ind, '}'));
+        return { kind: 'trait', name: tn, lines: tls };
+      }
+      case 'rs_enum': {
+        var en = sv(f, 'NAME', '');
+        if (!isIdent(en)) ctx.errors.push('枚举名非法：' + rs(en));
+        var epub = truthy(f.PUB) ? 'pub ' : '';
+        var ederive = sv(f, 'DERIVE', 'Debug, Clone');
+        var els = noteLines(f, ind);
+        if (ederive) els.push(L(ind, '#[derive(' + ederive + ')]'));
+        els.push(L(ind, epub + 'enum ' + en + ' {'));
+        String(raw(f, 'BODY', '')).split('\n').forEach(function (l) {
+          if (l.trim()) els.push(L(ind + '    ', l.trim()));
+        });
+        els.push(L(ind, '}'));
+        return { kind: 'enum', name: en, lines: els };
+      }
+      case 'rs_type_alias': {
+        var an = sv(f, 'NAME', ''), at = raw(f, 'TARGET', '').trim();
+        if (!isIdent(an)) ctx.errors.push('类型别名非法：' + rs(an));
+        if (!at) ctx.errors.push('类型别名「' + an + '」的目标不能为空');
+        var apub = truthy(f.PUB) ? 'pub ' : '';
+        return { kind: 'raw', name: '__type_' + an,
+                 lines: noteLines(f, ind).concat([L(ind, apub + 'type ' + an + ' = ' + at + ';')]) };
       }
       case 'rs_const': {
         var cn = sv(f, 'NAME', ''), ct = sv(f, 'TYPE', 'f64'), cv = raw(f, 'VALUE', '').trim();

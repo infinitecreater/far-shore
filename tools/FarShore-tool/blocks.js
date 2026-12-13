@@ -158,23 +158,57 @@
     },
     {
       type: 'rs_field_def',
-      message0: '字段 %1 类型 %2',
-      args0: [NAME('NAME', 'x'), { type: 'field_dropdown', name: 'TYPE', options: DECL_TYPE }],
+      message0: '字段 %1 类型 %2 公开 %3',
+      args0: [NAME('NAME', 'x'), { type: 'field_dropdown', name: 'TYPE', options: DECL_TYPE },
+              { type: 'field_checkbox', name: 'PUB', checked: false }],
       previousStatement: 'rs_field_def', nextStatement: 'rs_field_def',
       colour: 290,
       tooltip: '结构体里的一个字段：name: type。只填名字，类型下拉选。'
     },
     {
       type: 'rs_impl',
-      message0: '为 %1 添加方法',
-      args0: [NAME('NAME', 'Robot')],
+      message0: '为 %1 添加方法  特征 %2',
+      args0: [NAME('NAME', 'Robot'), { type: 'field_input', name: 'TRAIT', text: '' }],
       message1: '方法 %1',
       args1: [{ type: 'input_statement', name: 'DO', check: 'rs_method' }],
       message2: '注释 %1',
       args2: [{ type: 'field_input', name: 'NOTE', text: '' }],
       previousStatement: 'rs_top', nextStatement: 'rs_top',
       colour: 290,
-      tooltip: 'impl 名字 { ... }，里面只能放「方法」积木。'
+      tooltip: 'impl 名字 { ... }；填上「特征」就是 impl 特征 for 名字。里面只能放「方法」积木。'
+    },
+    {
+      type: 'rs_trait',
+      message0: '特征 %1   公开 %2',
+      args0: [NAME('NAME', 'DaySystem'), { type: 'field_checkbox', name: 'PUB', checked: false }],
+      message1: '方法签名 %1',
+      args1: [{ type: 'field_input', name: 'BODY', text: 'fn id(&self) -> &str;' }],
+      previousStatement: 'rs_top', nextStatement: 'rs_top',
+      colour: 290,
+      tooltip: 'trait 名字 { 方法签名 }；签名一行一个，分号由原文保留。'
+    },
+    {
+      type: 'rs_enum',
+      message0: '枚举 %1   公开 %2   派生 %3',
+      args0: [NAME('NAME', 'Command'),
+              { type: 'field_checkbox', name: 'PUB', checked: false },
+              { type: 'field_dropdown', name: 'DERIVE', options: DERIVE }],
+      message1: '变体 %1',
+      args1: [{ type: 'field_input', name: 'BODY', text: 'AdvanceDay,' }],
+      message2: '注释 %1',
+      args2: [{ type: 'field_input', name: 'NOTE', text: '' }],
+      previousStatement: 'rs_top', nextStatement: 'rs_top',
+      colour: 290,
+      tooltip: 'enum 名字 { 变体 }；变体一行一个，保留原文写法。'
+    },
+    {
+      type: 'rs_type_alias',
+      message0: '类型别名 %1 是 %2   公开 %3',
+      args0: [NAME('NAME', 'Check'), { type: 'field_input', name: 'TARGET', text: 'i32' },
+              { type: 'field_checkbox', name: 'PUB', checked: false }],
+      previousStatement: 'rs_top', nextStatement: 'rs_top',
+      colour: 290,
+      tooltip: 'type 名字 = 类型; —— 只填名字和目标类型。'
     },
     {
       type: 'rs_method',

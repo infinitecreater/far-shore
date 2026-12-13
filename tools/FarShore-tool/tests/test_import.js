@@ -224,6 +224,36 @@ if (fs.existsSync(path.join(DEMO, 'src')) && fs.existsSync(path.join(DEMO, 'Carg
     assert.ok(g.rust.indexOf('//! FAR SHORE v5.7') >= 0, '//! 说明生成丢了');
   });
 
+  t('v5.7 demo 的 systems.rs：trait / impl Trait for X / 单元结构体都拆开', function () {
+    const src = fs.readFileSync(path.join(DEMO, 'src', 'systems.rs'), 'utf8');
+    const imp = I.rustToState(src);
+    const tops = imp.state.blocks.blocks;
+    const count = function (type) {
+      return tops.filter(function (b) { return b.type === type; }).length;
+    };
+    assert.strictEqual(count('rs_item_raw'), 0,
+      '还有原样顶层块：' + tops.filter(function (b) { return b.type === 'rs_item_raw'; })
+        .map(function (b) { return (b.fields.CODE || '').slice(0, 60); }).join(' | '));
+    assert.strictEqual(count('rs_trait'), 1, 'trait 没拆开');
+    assert.strictEqual(count('rs_impl'), 7, 'impl Trait for X 没拆成方法积木');
+    assert.strictEqual(count('rs_struct'), 7, '单元结构体没拆开');
+    const impl = tops.find(function (b) { return b.type === 'rs_impl'; });
+    assert.strictEqual(impl.fields.TRAIT, 'DaySystem', 'impl 的特征名没留住');
+    assert.ok(G.generate(imp.state).rust.indexOf('impl DaySystem for ExplorationSystem {') >= 0,
+      'impl Trait for X 生成丢了');
+  });
+
+  t('打开项目时不再自动优先旧工作区 JSON，而是重新解析 .rs', function () {
+    const app = fs.readFileSync(path.resolve(__dirname, '..', 'app.js'), 'utf8');
+    const m = /function pickBlocksIndex\([\s\S]*?\n  \}/.exec(app);
+    assert.ok(m, '找不到 pickBlocksIndex');
+    const fn = m[0];
+    const firstRs = fn.indexOf('\\.rs');
+    const firstJson = fn.indexOf('isWorkspaceJson');
+    assert.ok(firstRs >= 0 && firstRs < firstJson,
+      'pickBlocksIndex 还是先读工作区 JSON，旧工作区会盖掉新导入结果');
+  });
+
   t('v5.7 demo 的每个 .rs 都能还原且生成器无错误', function () {
     const dir = path.join(DEMO, 'src');
     const names = fs.readdirSync(dir).filter(function (f) { return f.endsWith('.rs'); });

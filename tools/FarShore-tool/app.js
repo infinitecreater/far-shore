@@ -698,17 +698,13 @@
       (/\.json$/i.test(f.path) && FSImport.isWorkspaceJson(f.content)));
   }
   function pickBlocksIndex(entry) {
-    var i, ws = -1;
-    // 项目里存了导出的工作区 JSON 时，它才是最完整的积木版本
-    for (i = 0; i < projectFiles.length; i++) {
-      if (/\.json$/i.test(projectFiles[i].path) && FSImport.isWorkspaceJson(projectFiles[i].content)) {
-        ws = i; break;
-      }
-    }
-    if (ws >= 0) return ws;
+    var i;
+    // 一定优先用当前导入器重新解析 .rs：项目里可能留着以前导出的旧工作区 JSON，
+    // 自动优先读它会让新的积木化结果完全显示不出来（用户看到满屏「原样顶层 Rust 代码」）。
+    // 工作区 JSON 仍然支持，但要用户在「项目文件」列表里手动点它才载入。
     if (entry) {
       for (i = 0; i < projectFiles.length; i++) {
-        if (projectFiles[i].path === entry) return i;
+        if (projectFiles[i].path === entry && /\.rs$/i.test(projectFiles[i].path)) return i;
       }
     }
     for (i = 0; i < projectFiles.length; i++) {
@@ -716,6 +712,9 @@
     }
     for (i = 0; i < projectFiles.length; i++) {
       if (/\.rs$/i.test(projectFiles[i].path)) return i;
+    }
+    for (i = 0; i < projectFiles.length; i++) {
+      if (/\.json$/i.test(projectFiles[i].path) && FSImport.isWorkspaceJson(projectFiles[i].content)) return i;
     }
     return -1;
   }

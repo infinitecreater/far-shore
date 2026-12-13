@@ -273,8 +273,8 @@
     re = /\bstruct\s+[A-Za-z_][A-Za-z0-9_]*\s*\{([\s\S]*?)\}/g;
     while ((m = re.exec(src))) {
       splitFields(m[1]).forEach(function (p) {
-        var d = /^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([\s\S]+)$/.exec(p.trim());
-        if (d) addT(d[2].trim());
+        var d = /^(pub\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([\s\S]+)$/.exec(p.trim());
+        if (d) addT(d[3].trim());
       });
     }
     re = /#\[derive\(([^)]*)\)\]/g;
@@ -340,7 +340,8 @@
         return norm(String(s)
           .replace(/\breturn\s+([\s\S]*?);(?=\s*\})/g, '$1')
           .replace(/\breturn\s+/g, '')
-          .replace(/;(?=\s*\})/g, ''));
+          .replace(/;(?=\s*\})/g, '')
+          .replace(/,(?=\s*\})/g, ''));   // 尾随逗号可写可不写，不影响语义
       };
       if (canon(lines.join('\n')) === canon(original)) return nodes;
       if (ctx && ctx.debug) ctx.lastMiss = lines.join('\n');
@@ -789,6 +790,12 @@
       if (cm && DECL_TYPES().indexOf(cm[2].trim()) >= 0) {
         out = [nb('rs_const', { NAME: cm[1], TYPE: cm[2].trim(), VALUE: cm[3].trim() })];
       }
+      var us = !out && /^(pub\s+)?struct\s+([A-Za-z_][A-Za-z0-9_]*)\s*;\s*$/.exec(s);
+      if (us) out = [nb('rs_struct', { NAME: us[2],
+                                       PUB: us[1] ? 'TRUE' : 'FALSE', DERIVE: '' })];
+      var ta = !out && /^(pub\s+)?type\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([\s\S]+?)\s*;\s*$/.exec(s);
+      if (ta) out = [nb('rs_type_alias', { NAME: ta[2], TARGET: ta[3].trim(),
+                                           PUB: ta[1] ? 'TRUE' : 'FALSE' })];
     }
 
     if (hb) {
@@ -811,11 +818,17 @@
       var stm = out ? null : /^(pub\s+)?struct\s+([A-Za-z_][A-Za-z0-9_]*)$/.exec(hb.head);
       if (stm) {
         var okType = DECL_TYPES(), badField = false;
-        var fds = splitFields(hb.body.replace(/\n/g, ' ')).map(function (p) {
+        // 字段之间的 /// 注释不能粘进字段定义（先整行剥掉；若原文有注释，
+        // 顶层闸门会因无法逐字还原而自动退回原样块，保真优先）
+        var cleanBody = hb.body.split('\n').filter(function (l) {
+          return !/^\s*\/\//.test(l);
+        }).join(' ');
+        var fds = splitFields(cleanBody).map(function (p) {
           if (!p) return null;
-          var d = /^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([\s\S]+)$/.exec(p.trim());
-          if (!d || okType.indexOf(d[2].trim()) < 0) { badField = true; return null; }
-          return nb('rs_field_def', { NAME: d[1], TYPE: d[2].trim() });
+          var d = /^(pub\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([\s\S]+)$/.exec(p.trim());
+          if (!d || okType.indexOf(d[3].trim()) < 0) { badField = true; return null; }
+          return nb('rs_field_def', { NAME: d[2], TYPE: d[3].trim(),
+                                      PUB: d[1] ? 'TRUE' : 'FALSE' });
         }).filter(Boolean);
         if (!badField) {
           var so = nb('rs_struct', { NAME: stm[2],
@@ -825,12 +838,24 @@
           out = [so];
         }
       }
-      var im = out ? null : /^impl\s+([A-Za-z_][A-Za-z0-9_]*)$/.exec(hb.head);
+      var en = out ? null : /^(pub\s+)?enum\s+([A-Za-z_][A-Za-z0-9_]*)$/.exec(hb.head);
+      if (en) {
+        out = [nb('rs_enum', { NAME: en[2], PUB: en[1] ? 'TRUE' : 'FALSE',
+                               DERIVE: derives.length ? derives[0] : '',
+                               BODY: hb.body.trim() })];
+      }
+      var tr = out ? null : /^(pub\s+)?trait\s+([A-Za-z_][A-Za-z0-9_]*)$/.exec(hb.head);
+      if (tr) {
+        var tb = hb.body.split('\n').map(function (l) { return l.trim(); })
+          .filter(Boolean).join('\n');
+        out = [nb('rs_trait', { NAME: tr[2], PUB: tr[1] ? 'TRUE' : 'FALSE', BODY: tb })];
+      }
+      var im = out ? null : /^impl\s+(?:([A-Za-z_][A-Za-z0-9_]*)\s+for\s+)?([A-Za-z_][A-Za-z0-9_]*)$/.exec(hb.head);
       if (im) {
         var ms = splitTop(hb.body).map(function (x) { return method(x, ctx); });
-        // 只要有一个方法认不出（泛型 / trait 方法 / 带注释等），整块 impl 原样保留
+        // 只要有一个方法认不出（泛型 / 带注释等），整块 impl 原样保留
         if (ms.length && !ms.some(function (x) { return !x; })) {
-          var io = nb('rs_impl', { NAME: im[1] });
+          var io = nb('rs_impl', { NAME: im[2], TRAIT: im[1] || '' });
           io.inputs = { DO: V(chain(ms)) };
           out = [io];
         }
