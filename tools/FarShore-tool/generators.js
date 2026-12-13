@@ -19,7 +19,7 @@
   'use strict';
 
   var VALUE_RE = /^rs_(number|int|bool|text|var|arith|compare|logic|not|call_expr|vec|cast|format|len|struct_lit|raw|field_get|join)$/;
-  var ITEM_RE  = /^rs_(main|fn|struct|impl|item_raw|code_item|mod|use|doc|const|trait|type_alias|enum)$/;
+  var ITEM_RE  = /^rs_(main|fn|struct|impl|code_item|mod|use|doc|const|trait|type_alias|enum)$/;
   var HELPER_RE = /^rs_(param|field_def|field_set|item|join_text|join_value)$/;
   var NUMERIC  = { f64: 1, i32: 1, u32: 1, usize: 1 };
 
@@ -192,8 +192,7 @@
       case 'rs_bool':   return { s: sv(f, 'BOOL', 'TRUE') === 'FALSE' ? 'false' : 'true', t: 'bool' };
       case 'rs_text':   return { s: 'String::from(' + rs(raw(f, 'TEXT', '')) + ')', t: 'String' };
 
-      case 'rs_code_value':
-      case 'rs_raw': {
+      case 'rs_code_value': {
         var code = raw(f, 'CODE', '').trim();
         if (!code) {
           ctx.warnings.push('「代码表达式」为空，已按 0.0f64 处理');
@@ -494,8 +493,7 @@
       case 'rs_comment':
         return [L(ind, '// ' + raw(f, 'TEXT', '').replace(/\r?\n/g, ' '))];
 
-      case 'rs_code_stmt':
-      case 'rs_stmt_raw': {
+      case 'rs_code_stmt': {
         // 复杂语句：代码可直接编辑，生成时原样写回
         var sr = raw(f, 'CODE', '').replace(/\s+$/, '');
         return sr ? sr.split('\n').map(function (line) { return ind + line; }) : [];
@@ -711,8 +709,7 @@
         return { kind: 'raw', name: '__const_' + cn,
                  lines: [L(ind, 'const ' + cn + ': ' + ct + ' = ' + cv + ';')] };
       }
-      case 'rs_code_item':
-      case 'rs_item_raw': {
+      case 'rs_code_item': {
         // 复杂顶层代码：代码可直接编辑，生成时原样写回
         var ir = raw(f, 'CODE', '').replace(/\s+$/, '');
         return ir ? { kind: 'raw', name: '__code', lines: ir.split('\n') } : null;

@@ -185,6 +185,8 @@
     '  · 「加入生成源码」把积木生成的 Rust 作为 generated.rs 放进项目再编。',
     '  · 项目里的 .rs 可以还原成积木，但复杂语法会保留为带中文标签的代码积木，不会丢代码。',
     '  · 顶栏「编译」只编积木生成的单文件；「编译项目」才编整个项目。',
+    '  · 「Git 推送」把当前项目文件快速提交到 GitHub 分支：填提交说明即可，',
+    '    仓库 / 分支 / 目录会记住；用的是本机 git 已保存的凭据，只在本机服务里使用。',
     '    项目文件也有本地缓存，刷新页面不会丢；清浏览器缓存前记得导出项目 .json。',
     '',
     '── ① 程序结构 ──',
@@ -325,8 +327,13 @@
     }
     function walk(node) {
       if (!node || typeof node !== 'object') return;
+      // 旧版三种「原样 Rust」积木已删除：自动升级成带中文标签的代码积木
+      if (node.type === 'rs_raw') { node.type = 'rs_code_value'; }
+      if (node.type === 'rs_stmt_raw') { node.type = 'rs_code_stmt'; }
+      if (node.type === 'rs_item_raw') { node.type = 'rs_code_item'; }
       var f = node.fields = node.fields || {};
       var ins = node.inputs = node.inputs || {};
+      if (/^rs_code_/.test(node.type) && f.LABEL === undefined) f.LABEL = '代码';
       switch (node.type) {
         case 'rs_fn':
           if (f.PARAMS !== undefined) {
@@ -351,7 +358,7 @@
             var sets = split(f.FIELDS).map(function (p) {
               var m = p.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.+)$/);
               return nb('rs_field_set', { NAME: m ? m[1] : 'x' },
-                { VALUE: V2(nb('rs_raw', { CODE: m ? m[2].trim() : p })) });
+                { VALUE: V2(nb('rs_code_value', { CODE: m ? m[2].trim() : p, LABEL: '代码' })) });
             });
             delete f.FIELDS;
             if (sets.length) ins.FIELDS = V2(ch(sets));
@@ -360,7 +367,7 @@
         case 'rs_vec':
           if (f.ITEMS !== undefined) {
             var items = split(f.ITEMS).map(function (x) {
-              return nb('rs_item', {}, { VALUE: V2(nb('rs_raw', { CODE: x })) });
+              return nb('rs_item', {}, { VALUE: V2(nb('rs_code_value', { CODE: x, LABEL: '代码' })) });
             });
             delete f.ITEMS;
             if (items.length) ins.ITEMS = V2(ch(items));
@@ -593,6 +600,77 @@
       box.appendChild(b);
     });
   }
+  /* ── Git 推送：把当前「项目文件」推到 GitHub 分支 ────────────────── */
+  var GIT_STORE = 'far-shore-git-push-v1';
+  function showGitDialog() {
+    if (!$('dlg-git')) return;
+    var cfg = {};
+    try { cfg = JSON.parse(localStorage.getItem(GIT_STORE) || '{}') || {}; } catch (e) {}
+    $('git-owner').value = cfg.owner || 'infinitecreater';
+    $('git-repo').value = cfg.repo || 'far-shore';
+    $('git-branch').value = cfg.branch || 'feature/game-logic-studio';
+    $('git-prefix').value = cfg.prefix || '';
+    $('git-include-blockly').checked = !!cfg.withBlocks;
+    $('git-msg-box').textContent = '';
+    $('dlg-git').hidden = false;
+    setTimeout(function () { $('git-msg').focus(); }, 0);
+  }
+  function closeGitDialog() {
+    if ($('dlg-git')) $('dlg-git').hidden = true;
+  }
+  function doGitPush() {
+    var msgBox = $('git-msg-box'), btn = $('git-ok');
+    var message = ($('git-msg').value || '').trim();
+    if (!message) { msgBox.textContent = '请先填提交说明'; return; }
+    if (!projectFiles.length) {
+      msgBox.textContent = '当前项目文件是空的，请先「打开项目」或「浏览文件夹」';
+      return;
+    }
+    var cfg = {
+      owner: ($('git-owner').value || '').trim(),
+      repo: ($('git-repo').value || '').trim(),
+      branch: ($('git-branch').value || '').trim(),
+      prefix: ($('git-prefix').value || '').trim(),
+      withBlocks: !!$('git-include-blockly').checked
+    };
+    try { localStorage.setItem(GIT_STORE, JSON.stringify(cfg)); } catch (e) {}
+    var includeBlocks = cfg.withBlocks;
+    var files = projectFiles.filter(function (f) {
+      return /\.(rs|toml|lock)$/i.test(f.path) ||
+        (includeBlocks && /\.json$/i.test(f.path));
+    }).map(function (f) { return { path: f.path, content: f.content }; });
+    if (!files.length) { msgBox.textContent = '项目里没有 .rs / Cargo.toml 等可推送的文件'; return; }
+    btn.disabled = true;
+    btn.textContent = '推送中…';
+    msgBox.textContent = '正在提交 ' + files.length + ' 个文件…';
+    fetch(COMPILE_BASE + '/api/git-push', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        owner: cfg.owner, repo: cfg.repo, branch: cfg.branch,
+        prefix: cfg.prefix, message: message, files: files
+      })
+    })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (!j.ok) throw new Error(j.error || '推送失败');
+        msgBox.textContent = '已推送 ' + j.count + ' 个文件 · ' + (j.sha || '').slice(0, 12);
+        setStatus('Git 推送成功：' + (j.sha || '').slice(0, 12), false);
+        if (j.url) {
+          var a = document.createElement('a');
+          a.href = j.url; a.target = '_blank'; a.rel = 'noopener';
+          a.textContent = '查看提交';
+          a.style.marginLeft = '8px'; a.style.color = 'var(--mint)';
+          msgBox.appendChild(a);
+        }
+      })
+      .catch(function (e) {
+        msgBox.textContent = '推送失败：' + (e.message || e);
+        setStatus('Git 推送失败', true);
+      })
+      .then(function () { btn.disabled = false; btn.textContent = '推送'; });
+  }
+
   function showOpenProjectDialog() {
     if (!$('dlg-open')) return;
     $('dlg-msg').textContent = '';
@@ -1055,6 +1133,18 @@
     $('dlg-path').onkeydown = function (e) {
       if (e.key === 'Enter') { e.preventDefault(); doOpenDiskProject(); }
       else if (e.key === 'Escape') closeOpenProjectDialog();
+    };
+
+    /* 「Git 推送」对话框 */
+    $('btn-git-push').onclick = showGitDialog;
+    $('git-ok').onclick = doGitPush;
+    $('git-cancel').onclick = closeGitDialog;
+    $('dlg-git').onclick = function (e) {
+      if (e.target === $('dlg-git')) closeGitDialog();
+    };
+    $('git-msg').onkeydown = function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); doGitPush(); }
+      else if (e.key === 'Escape') closeGitDialog();
     };
 
     /* 项目文件面板内操作 */

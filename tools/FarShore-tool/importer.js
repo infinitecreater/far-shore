@@ -6,7 +6,7 @@
  * 设计口径：
  *   · 这是 generators.js 的逆向尽力解析，覆盖生成器能产出的普通 Rust 子集，
  *     也顺手认最常见的手写 Rust（use / mod / const / match / 宏等认不出的不猜）。
- *   · 认不出的顶层项 / 语句原样装进带中文标签的代码积木（rs_item_raw / rs_stmt_raw），
+ *   · 认不出的顶层项 / 语句装进带中文语义标签的代码积木（rs_code_item / rs_code_stmt），
  *     生成器会把它们原封不动写回去 —— 不静默丢代码，编译结果不变。
  *   · 纯 JS，不碰 Blockly 对象，可在 Node 里单测：node tests/test_import.js
  *

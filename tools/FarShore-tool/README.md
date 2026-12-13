@@ -127,14 +127,13 @@ rustc --edition 2021 generated.rs -o generated
 （顶栏下方也会列出「已声明：…」）。
 
 新增辅助积木：`rs_param` / `rs_field_def` / `rs_field_set` / `rs_item` /
-`rs_join` / `rs_join_text` / `rs_join_value` / `rs_field_get` / `rs_raw`。
+`rs_join` / `rs_join_text` / `rs_join_value` / `rs_field_get` / `rs_code_value`。
 它们各有独立的连接类型，放错槽会在校验报告里明确报错。
 
 复杂语法（位运算、方法链、宏、match、闭包等）统一用 `rs_code_value` /
 `rs_code_stmt` / `rs_code_item` 三种**带中文语义标签的代码积木**承载，
 放在工具箱「代码（复杂语法）」分类里；标签可改、代码可直接编辑，生成时原样写回。
-`rs_raw` / `rs_stmt_raw` / `rs_item_raw` 只用于兼容旧工作区，工具箱里已不再露出，
-导入器也**不再产出**这三种积木。
+旧版 `rs_raw` / `rs_stmt_raw` / `rs_item_raw` 已彻底删除；载入旧工作区时会自动升级成代码积木。
 
 ### 2.3 旧工作区自动迁移
 
@@ -187,6 +186,15 @@ rustc --edition 2021 generated.rs -o generated
   「表达式 · 位运算」「语句 · 分支匹配」「顶层代码 · 结构体字面量」等代码积木承载，代码可直接编辑；
 - 列表里当前联动的文件带 `●` 和一个绿色边条，底部状态也会显示 `左侧积木 ← xxx.rs`。
 
+### 2.6 快速 Git 推送
+
+顶栏「Git 推送」把当前「项目文件」里的源码一键提交到 GitHub 分支：
+
+- 填一次「所有者 / 仓库 / 分支 / 仓库内目录」就会记住，下次只需填提交说明；
+- 只推 `.rs` / `Cargo.toml` / `Cargo.lock`，可勾选连 `.blockly.json` 工作区一起推；
+- 用本机 `git` 已保存的凭据（先在本机成功 `git push` 一次让 git 记住），token 只在本机服务里用，不回传浏览器；
+- 需要 `start.bat` 起的服务；推送成功后给出提交链接。
+
 项目面板里还有两个配合按钮：
 
 | 按钮 | 作用 |
@@ -195,7 +203,7 @@ rustc --edition 2021 generated.rs -o generated
 | 写回文件 | 把「Rust 源码」tab 的当前内容写回选中的 `.rs`（只改浏览器里的项目副本，不动磁盘） |
 
 > **保真优先**：导入器内置「往返闸门」——任何积木若生成回去和原句不完全一致，
-> 就自动退化成原样积木。已实测把 v5.7 demo 全部 6 个 `.rs` 还原成积木再生成，
+> 就改用带中文标签的代码积木承载。已实测把 v5.7 demo 全部 6 个 `.rs` 还原成积木再生成，
 > `cargo build` 零错误零警告，`main.rs` 与 `systems.rs` 从文件头到函数全部是可编辑的中文积木。
 > 自动打开项目时一定重新解析 `.rs`：项目里即使有以前导出的旧工作区 JSON，也不会再盖掉新的积木结果。
 > 全项目零个「原样 Rust」积木；极少数复杂语法以带中文语义标签的代码积木承载，代码可直接编辑。
@@ -301,7 +309,7 @@ node tests/run.js              # 38/38 通过
 node tests/test_compile.js     # 8/8 通过（单文件：健康检查 / 静态页 / 编译运行 / 编译失败 / CORS）
 node tests/test_project.js     # 16/16 通过（rustc 多文件 / Cargo 项目 / 入口 / 错误 / 路径穿越 / 上限）
 node tests/test_open_project.js# 16/16 通过（真实项目读取 / 工作区 JSON / 忽略 target / 入口推荐 / 拒绝跨站）
-node tests/test_rust_source.js # 11/11 通过（手改源码状态机 / 原样保留 / 恢复）
+node tests/test_rust_source.js # 11/11 通过（手改源码状态机 / 代码积木迁移 / 恢复）
 node tests/test_import.js      # 16/16 通过（零原样积木 / 中文积木化 / trait、impl、旧工作区优先级 / cargo build）
 rustc --edition 2021 demo.rs   # rc=0，零警告，运行输出：机器人已移动 / 达标 / 模拟结果=4.5，列表长度=3
 无头 Edge 打开 index.html      # 启动无 fatal，六个中文分类可读，五个 tab，状态徽章「已连接」

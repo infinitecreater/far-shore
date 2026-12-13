@@ -228,8 +228,8 @@ t('「取字段」生成 (对象).字段', function () {
   assert.ok(g.rust.includes('(r).x'));
 });
 
-t('「原样 Rust 表达式」直接输出（高级逃生口）', function () {
-  const g = G.generate(st([main(letv('x', B('rs_raw', { CODE: '(1i32 + 2i32) as f64' }), false))]));
+t('代码表达式积木直接输出（原样 Rust 已删除）', function () {
+  const g = G.generate(st([main(letv('x', B('rs_code_value', { LABEL: '表达式', CODE: '(1i32 + 2i32) as f64' }), false))]));
   assert.ok(g.rust.includes('= (1i32 + 2i32) as f64;'));
 });
 

@@ -28,6 +28,8 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -99,6 +101,87 @@ def cargo_version():
         return exe, dec(p.stdout).strip() or dec(p.stderr).strip()
     except Exception as e:
         return exe, 'cargo --version 调用失败：' + str(e)
+
+
+def _git_token():
+    """从本机 git 凭据里取 GitHub token（和命令行 git push 用同一份），不落盘、不回传浏览器。"""
+    try:
+        p = subprocess.run(['git', 'credential', 'fill'],
+                           input='protocol=https\nhost=github.com\n\n',
+                           capture_output=True, text=True, timeout=15)
+        cred = dict(l.split('=', 1) for l in p.stdout.splitlines() if '=' in l)
+        return cred.get('password', ''), cred.get('username', '')
+    except Exception:
+        return '', ''
+
+
+def _gh_api(path, token, method='GET', data=None):
+    """调用 GitHub REST API；只走本机服务，token 不会发给浏览器。"""
+    url = 'https://api.github.com' + path
+    body = json.dumps(data).encode('utf-8') if data is not None else None
+    req = urllib.request.Request(url, data=body, method=method, headers={
+        'Authorization': 'Bearer ' + token,
+        'Accept': 'application/vnd.github+json',
+        'User-Agent': 'farshore-tool',
+        'Content-Type': 'application/json',
+    })
+    with urllib.request.urlopen(req, timeout=45) as r:
+        return json.loads(r.read().decode('utf-8'))
+
+
+def git_push(owner, repo, branch, message, files, root_prefix):
+    """用 Git Data API 把一组文件提交到分支：blob -> tree -> commit -> ref。
+
+    files: [(相对路径, 内容)]；root_prefix 是仓库里的目标目录（如 tools/FarShore-tool）。
+    提交前会检查仓库/分支/coAuthor 参数，全部来自本机页面，且 token 只在本机使用。
+    """
+    if not re.match(r'^[A-Za-z0-9_.-]+$', owner or ''):
+        return {'ok': False, 'error': '仓库所有者名不合法'}
+    if not re.match(r'^[A-Za-z0-9_.-]+$', repo or ''):
+        return {'ok': False, 'error': '仓库名不合法'}
+    if not re.match(r'^[A-Za-z0-9_./-]+$', branch or ''):
+        return {'ok': False, 'error': '分支名不合法'}
+    if not isinstance(message, str) or not message.strip():
+        return {'ok': False, 'error': '提交说明不能为空'}
+    if not files:
+        return {'ok': False, 'error': '没有要提交的文件'}
+    root_prefix = (root_prefix or '').strip().strip('/')
+    if root_prefix and not re.match(r'^[A-Za-z0-9_./-]+$', root_prefix):
+        return {'ok': False, 'error': '目标目录不合法'}
+
+    token, _ = _git_token()
+    if not token:
+        return {'ok': False,
+                'error': '没找到 GitHub 凭据。请先在本机跑一次 git push 让 git 记住账号密码。'}
+    base = '/repos/%s/%s' % (owner, repo)
+    try:
+        ref = _gh_api(base + '/git/ref/heads/' + branch, token)
+        base_sha = ref['object']['sha']
+        tree_sha = _gh_api(base + '/git/commits/' + base_sha, token)['tree']['sha']
+        tree = []
+        for rel, content in files:
+            r = safe_rel(rel)
+            if not r:
+                return {'ok': False, 'error': '文件路径不合法：' + str(rel)[:60]}
+            if len(content.encode('utf-8')) > MAX_FILE_BYTES:
+                return {'ok': False, 'error': '单个文件超过 ' + str(MAX_FILE_BYTES) + ' 字节：' + r}
+            blob = _gh_api(base + '/git/blobs', token, 'POST',
+                           {'content': content, 'encoding': 'utf-8'})
+            full = (root_prefix + '/' + r) if root_prefix else r
+            tree.append({'path': full, 'mode': '100644', 'type': 'blob', 'sha': blob['sha']})
+        new_tree = _gh_api(base + '/git/trees', token, 'POST',
+                           {'base_tree': tree_sha, 'tree': tree})
+        commit = _gh_api(base + '/git/commits', token, 'POST',
+                         {'message': message.strip(), 'tree': new_tree['sha'], 'parents': [base_sha]})
+        _gh_api(base + '/git/refs/heads/' + branch, token, 'PATCH',
+                {'sha': commit['sha'], 'force': False})
+        return {'ok': True, 'sha': commit['sha'], 'count': len(tree),
+                'url': 'https://github.com/%s/%s/commit/%s' % (owner, repo, commit['sha'][:12])}
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode('utf-8', 'replace')[:300]
+        return {'ok': False, 'error': 'GitHub 返回 %s：%s' % (e.code, detail)}
+    except Exception as e:
+        return {'ok': False, 'error': '推送失败：' + str(e)[:300]}
 
 
 def safe_rel(p):
@@ -243,7 +326,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if path not in ('/api/compile', '/api/compile-project', '/api/open-project'):
+        if path not in ('/api/compile', '/api/compile-project', '/api/open-project', '/api/git-push'):
             return self._json({'ok': False, 'error': '未知接口'}, 404)
         try:
             length = int(self.headers.get('Content-Length', '0'))
@@ -270,6 +353,24 @@ class Handler(BaseHTTPRequestHandler):
             if not self._allowed_origin(self.headers.get('Origin')):
                 return self._json({'ok': False, 'error': '拒绝跨站调用「打开项目」接口'}, 403)
             return self._json(self._open_project(body.get('path', '')))
+
+        if path == '/api/git-push':
+            if not self._allowed_origin(self.headers.get('Origin')):
+                return self._json({'ok': False, 'error': '拒绝跨站调用「Git 推送」接口'}, 403)
+            raw = body.get('files')
+            if not isinstance(raw, list) or not raw:
+                return self._json({'ok': False, 'error': '没有要推送的文件'}, 400)
+            if len(raw) > MAX_PROJECT_FILES:
+                return self._json({'ok': False, 'error': '文件数超过上限 ' + str(MAX_PROJECT_FILES)}, 400)
+            files = []
+            for it in raw:
+                if not isinstance(it, dict) or not isinstance(it.get('path'), str) \
+                        or not isinstance(it.get('content'), str):
+                    return self._json({'ok': False, 'error': '文件格式不对'}, 400)
+                files.append((it['path'], it['content']))
+            return self._json(git_push(body.get('owner', ''), body.get('repo', ''),
+                                       body.get('branch', ''), body.get('message', ''),
+                                       files, body.get('prefix', '')))
 
         files = body.get('files')
         if not isinstance(files, list) or not files:

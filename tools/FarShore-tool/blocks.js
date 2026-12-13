@@ -488,13 +488,6 @@
       previousStatement: 'rs_top', nextStatement: 'rs_top', colour: 60,
       tooltip: '暂时没有专属积木的顶层项。代码可直接编辑，生成时原样写回。'
     },
-    {
-      type: 'rs_raw',
-      message0: '原样 Rust 表达式（兼容旧工作区） %1',
-      args0: [{ type: 'field_input', name: 'CODE', text: '0.0' }],
-      output: 'rs_value', colour: 60,
-      tooltip: '逃生口：积木拼不出来的表达式可以直接写。旧工作区迁移时也会用到。'
-    },
 
     /* ── ⑤ 运算 ─────────────────────────────────────────────────── */
     {
@@ -547,22 +540,6 @@
         }
       ],
       output: 'rs_value', colour: 20, tooltip: '数值类型转换 as'
-    },
-
-    /* ── ⑦ 原样 Rust（打开项目文件时的兜底，代码绝不丢） ───────── */
-    {
-      type: 'rs_item_raw',
-      message0: '原样顶层 Rust 代码 %1',
-      args0: [{ type: 'field_multilinetext', name: 'CODE', text: 'use std::collections::BTreeMap;' }],
-      previousStatement: 'rs_top', nextStatement: 'rs_top', colour: 60,
-      tooltip: '打开项目时，认不出的顶层代码（use / mod / const / enum / trait 等）原样放在这里，生成时一字不改地写回。'
-    },
-    {
-      type: 'rs_stmt_raw',
-      message0: '原样 Rust 语句 %1',
-      args0: [{ type: 'field_multilinetext', name: 'CODE', text: 'let x = 1;' }],
-      previousStatement: 'rs_stmt', nextStatement: 'rs_stmt', colour: 60,
-      tooltip: '打开项目时，认不出的语句原样放在这里，生成时一字不改地写回。可以直接在这里改 Rust。'
     }
   ];
 

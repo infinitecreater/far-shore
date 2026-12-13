@@ -20,6 +20,7 @@
     <button id="btn-open-disk-project" title="填本机项目路径，直接读入磁盘上的真实 Rust 项目（需 start.bat 服务）">打开项目</button>
     <button id="btn-open-project" title="用浏览器选一个项目文件夹，读入全部 .rs / Cargo.toml">浏览文件夹</button>
     <button id="btn-compile-project" title="编译整个项目：有 Cargo.toml 用 cargo，否则 rustc 按入口编译">编译项目</button>
+    <button id="btn-git-push" class="primary" title="把「项目文件」里的源码快速推送到 GitHub 分支">Git 推送</button>
     <span class="sep"></span>
     <button id="btn-compile" class="primary" title="Ctrl+Enter：只编译积木生成的单文件 generated.rs">编译</button>
     <label class="chk" title="编译成功后顺便运行生成的程序，把输出打印在「编译输出」里">
@@ -84,7 +85,7 @@
         <select id="proj-entry"></select>
         <span id="proj-mode"></span>
         <span class="proj-meta" id="proj-meta"></span>
-        <span class="proj-note">点开 .rs / .blockly.json 即在左侧显示积木 · 认不出的语法用「原样 Rust」积木保留</span>
+        <span class="proj-note">点开 .rs / .blockly.json 即在左侧显示积木 · 复杂语法用带中文标签的代码积木承载</span>
       </div>
     </div>
   </section>
@@ -101,7 +102,7 @@
       <code>.rs</code> / <code>Cargo.toml</code> / <code>Cargo.lock</code> / <code>.blockly.json</code>，
       自动跳过 <code>target/</code>、<code>.git/</code> 等产物目录。<br>
       打开后会把入口文件直接还原成<strong>左侧工作区的积木</strong>；
-      点「项目文件」里的任意 .rs 也会切换左侧积木。认不出的语法用「原样 Rust」积木保留，代码不会丢。<br>
+      点「项目文件」里的任意 .rs 也会切换左侧积木。复杂语法用带中文标签的代码积木承载，代码不会丢。<br>
       之后可立即点「编译项目」。只读，不会改动磁盘上的原文件；需要 <code>start.bat</code> 启动的服务。
     </p>
     <label class="modal-label" for="dlg-path">项目路径</label>
@@ -112,6 +113,34 @@
     <div class="modal-btns">
       <button id="dlg-ok" class="primary">打开</button>
       <button id="dlg-cancel">取消</button>
+    </div>
+  </div>
+</div>
+
+<!-- 「Git 推送」对话框：把当前项目文件推到 GitHub 分支 -->
+<div id="dlg-git" class="modal" hidden>
+  <div class="modal-box">
+    <div class="modal-title">快速 Git 推送</div>
+    <p class="modal-desc">
+      把「项目文件」里的源码直接提交到 GitHub 分支。凭据用的是本机 <code>git</code> 已保存的账号，
+      只在本地服务里使用；推送前请先在本机成功执行一次 <code>git push</code> 让 git 记住凭据。
+      默认只推 <code>.rs</code> / <code>Cargo.toml</code> / <code>Cargo.lock</code> 等源码文件。
+    </p>
+    <label class="modal-label" for="git-owner">所有者（owner）</label>
+    <input id="git-owner" class="git-input" type="text" spellcheck="false" value="infinitecreater">
+    <label class="modal-label" for="git-repo">仓库名</label>
+    <input id="git-repo" class="git-input" type="text" spellcheck="false" value="far-shore">
+    <label class="modal-label" for="git-branch">分支</label>
+    <input id="git-branch" class="git-input" type="text" spellcheck="false" value="feature/game-logic-studio">
+    <label class="modal-label" for="git-prefix">仓库内目标目录（留空表示根目录）</label>
+    <input id="git-prefix" class="git-input" type="text" spellcheck="false" value="">
+    <label class="modal-label" for="git-msg">提交说明</label>
+    <input id="git-msg" class="git-input" type="text" spellcheck="false" placeholder="例如：更新游戏 demo 的物品与渲染系统">
+    <label class="chk" style="margin-top:10px"><input type="checkbox" id="git-include-blockly"> 同时推送 .blockly.json 工作区文件</label>
+    <div id="git-msg-box" class="dlg-msg"></div>
+    <div class="modal-btns">
+      <button id="git-ok" class="primary">推送</button>
+      <button id="git-cancel">取消</button>
     </div>
   </div>
 </div>
